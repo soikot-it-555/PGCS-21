@@ -43,7 +43,7 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&a
 let finAsOf = null, finFY = "ALL", finEditId = null, finBusy = false;
 const finCanDownload = () => isApprover() || FIN_MEMBER_DOWNLOAD;
 
-// ---------- Accounts (Admin (IT) can configure; ids are permanent, so renaming does not break history) ----------
+// ---------- Accounts (Super Admin can configure; ids are permanent, so renaming does not break history) ----------
 function finAccounts() {
   const ov = {}; FCFG.accounts.forEach(a => { ov[a.kind + ":" + a.key] = a; });
   const list = FIN_SYS.map(([kind, key, name, auto], i) => ({ kind, key, name, desc: "", active: true, order: (i + 1) * 10, ...(ov[kind + ":" + key] || {}), sys: true, auto: !!auto, id: kind + ":" + key }));
@@ -208,7 +208,7 @@ function renderFinance() {
   if (ap) { finTypeChange(); if (finEditId) finFillForm(FTX.find(t => t.id === finEditId)); }
 }
 
-// ---------- Membership cancellation list (Admin/Admin (IT)) ----------
+// ---------- Membership cancellation list (Admin/Super Admin) ----------
 function finCancelPanel(R) {
   const rows = R.rows.filter(x => x.m.status !== "Active");
   if (!rows.length) return "";
@@ -227,7 +227,7 @@ function finSettleAuto() {
   const x = R.rows.find(r => r.m.mid === mid); if (x) $("fin-amount").value = Math.max(0, Math.round(x.total * 100) / 100);
 }
 
-// ---------- Transaction form and list (Members can view; add/edit/delete only Admin / Admin (IT)) ----------
+// ---------- Transaction form and list (Members can view; add/edit/delete only Admin / Super Admin) ----------
 const finOpts = (list, sel) => list.map(a => `<option value="${a.key}" ${a.key === sel ? "selected" : ""}>${esc(a.name)}</option>`).join("");
 function finTxPanel() {
   const ap = isApprover();
@@ -243,7 +243,7 @@ function finTxPanel() {
       <div><label class="lbl">Type</label><select id="fin-type" class="inp" onchange="finTypeChange()">${FIN_FORM_TYPES.map(k => `<option value="${k}">${FIN_TYPES[k]}</option>`).join("")}</select></div>
       <div id="fin-cat-wrap"><label class="lbl" id="fin-cat-label">Category</label><select id="fin-cat" class="inp"></select></div>
       <div id="fin-liab-wrap" class="hidden"><label class="lbl">Which Liability</label><select id="fin-liab" class="inp">${finOpts(finPickable("lia"), "pay")}</select></div>
-      <div id="fin-mid-wrap" class="hidden"><label class="lbl">Member (cancelled, Settlement pending)</label><select id="fin-mid" class="inp" onchange="finSettleAuto()">${wd.map(m => `<option value="${m.mid}">${esc(m.name)} (${m.mid})</option>`).join("") || '<option value="">— none (first cancel the membership from Admin (IT)) —</option>'}</select></div>
+      <div id="fin-mid-wrap" class="hidden"><label class="lbl">Member (cancelled, Settlement pending)</label><select id="fin-mid" class="inp" onchange="finSettleAuto()">${wd.map(m => `<option value="${m.mid}">${esc(m.name)} (${m.mid})</option>`).join("") || '<option value="">— none (first cancel the membership from Super Admin) —</option>'}</select></div>
       <div id="fin-pm-wrap" class="hidden md:col-span-2 grid grid-cols-2 gap-3"><div><label class="lbl">Payment Method</label><select id="fin-method" class="inp">${S.methods.map(m => `<option>${esc(m)}</option>`).join("")}</select></div><div><label class="lbl">Payment Reference</label><input id="fin-ref" class="inp"></div></div>
       <div id="fin-jr-wrap" class="hidden md:col-span-2 grid grid-cols-2 gap-3"><div><label class="lbl">Debit (Dr)</label><select id="fin-dr" class="inp">${jopts}</select></div><div><label class="lbl">Credit (Cr)</label><select id="fin-cr" class="inp">${jopts}</select></div></div>
       <div><label class="lbl">Amount (BDT)</label><input type="number" id="fin-amount" min="0.01" step="0.01" class="inp"></div>
@@ -343,7 +343,7 @@ async function finSubmit() {
   if (!t.date || t.date <= finCutoff()) return toast("Enter a date after " + fD(finCutoff()));
   if (t.date > finToday()) return toast("Future dates are not allowed");
   if (!(t.amount > 0)) return toast("Enter a valid Amount");
-  if (t.type === "payout") { if (!t.mid) return toast("First cancel the member's membership from the Admin (IT) page"); const m = finMember(t.mid); if (m.cancelDate && t.date < m.cancelDate) return toast("Settlement date cannot be before the cancellation date (" + fD(m.cancelDate) + ")"); if (FTX.some(x => x.type === "payout" && x.mid === t.mid && x.id !== finEditId)) return toast("Final Settlement for this member already exists"); }
+  if (t.type === "payout") { if (!t.mid) return toast("First cancel the member's membership from the Super Admin page"); const m = finMember(t.mid); if (m.cancelDate && t.date < m.cancelDate) return toast("Settlement date cannot be before the cancellation date (" + fD(m.cancelDate) + ")"); if (FTX.some(x => x.type === "payout" && x.mid === t.mid && x.id !== finEditId)) return toast("Final Settlement for this member already exists"); }
   if (t.type === "journal" && t.dr === t.cr) return toast("Debit and Credit must be different Accounts");
   const fe = finCheckFiles(files); if (fe) return toast(fe);
   const prev = finEditId ? FTX.find(x => x.id === finEditId) : null;
@@ -407,7 +407,7 @@ async function finDocRemove(id, i) {
   t.docs.splice(i, 1); saveTx(); finDocsRender(); renderFinance();
 }
 
-// ---------- Admin (IT): Financial Statement Configuration ----------
+// ---------- Super Admin: Financial Statement Configuration ----------
 function finCfgSet(id, field, val) {
   if (!isAdmin()) return;
   const [kind, key] = id.split(":"), cur = finAccounts().find(a => a.id === id); if (!cur) return;
@@ -462,7 +462,7 @@ function finTxRows() {
       t.amount, t.method || "", t.ref || "", t.note || "", (t.docs || []).map(d => d.name).join("; "), t.by || ""])];
 }
 function finExcel() {
-  if (!finCanDownload()) return toast("Only Admin / Admin (IT) can download");
+  if (!finCanDownload()) return toast("Only Admin / Super Admin can download");
   const R = finView(), wb = XLSX.utils.book_new(), add = (name, aoa, w) => { const ws = XLSX.utils.aoa_to_sheet(aoa); ws["!cols"] = w.map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, ws, name); };
   const lab = finFY === "ALL" ? "All (Inception to Date)" : "FY " + finFY;
   add("Financial Statement", [["Financial Statement — " + lab], ["Statement of Income and Expenditure"], [fD(R.pS) + " – " + fD(R.pEnd)], [], ["Revenue / Inflows", "Amount (BDT)", "Operating Expenses / Outflows", "Amount (BDT)"], ...finIncRows(R),
@@ -478,7 +478,7 @@ function finExcel() {
 
 // ---------- PDF ----------
 function finPDF() {
-  if (!finCanDownload()) return toast("Only Admin / Admin (IT) can download");
+  if (!finCanDownload()) return toast("Only Admin / Super Admin can download");
   const R = finView(), doc = new jsPDF(), f = fN;
   const bold = (a, b, c, d) => [{ content: a, styles: { fontStyle: "bold" } }, { content: f(b), styles: { fontStyle: "bold", halign: "right" } }, { content: c, styles: { fontStyle: "bold" } }, { content: d === null ? "" : f(d), styles: { fontStyle: "bold", halign: "right" } }];
   const body2 = rows => rows.map(r => [r[0], { content: r[1] === null ? "" : f(r[1]), styles: { halign: "right" } }, r[2], { content: r[3] === null ? "" : f(r[3]), styles: { halign: "right" } }]);

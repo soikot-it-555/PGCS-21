@@ -68,7 +68,7 @@
     <nav class="sb-nav">
       <button onclick="showPage('dashboard')" id="nav-dashboard" class="nav-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg><span>Dashboard</span></button>
       <button onclick="showPage('entry')" id="nav-entry" class="nav-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/></svg><span>Payment Entry</span></button>
-      <button onclick="showPage('member-detail')" id="nav-member-detail" class="nav-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Members' Detail</span></button>
+      <button onclick="openMyDetail()" id="nav-member-detail" class="nav-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Members' Detail</span></button>
       <button onclick="showPage('approvals')" id="nav-approvals" class="nav-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg><span id="nav-approvals-label">Approvals</span></button>
       <button onclick="showPage('financial')" id="nav-financial" class="nav-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="3" x2="21" y1="22" y2="22"/><line x1="6" x2="6" y1="18" y2="11"/><line x1="10" x2="10" y1="18" y2="11"/><line x1="14" x2="14" y1="18" y2="11"/><line x1="18" x2="18" y1="18" y2="11"/><polygon points="12 2 20 7 4 7"/></svg><span>Financial Statement</span></button>
       <button onclick="showPage('reports')" id="nav-reports" class="nav-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg><span>Reports</span></button>
@@ -154,7 +154,7 @@
 
       <div id="member-detail-content" class="space-y-5"></div>
 
-      <!-- All Members Directory (Only Admin (IT) and Admin can see) -->
+      <!-- All Members Directory (Only Super Admin and Admin can see) -->
       <div id="member-directory-container" class="bg-white rounded-xl border overflow-hidden hidden mt-6">
         <div class="bg-slate-50 px-5 py-3 border-b flex flex-wrap justify-between items-center gap-2">
           <h3 class="text-sm font-bold text-slate-800">Members Directory</h3>
@@ -179,6 +179,7 @@
                 <th class="p-3 text-left">Account No</th>
                 <th class="p-3 text-left">Role</th>
                 <th class="p-3 text-left">Status</th>
+                <th class="p-3 text-left hidden" id="dir-action-th">Action</th>
               </tr>
             </thead>
             <tbody id="member-directory-body"></tbody>
@@ -214,7 +215,7 @@
       <div id="admin-payments-section" class="admin-section bg-white rounded-xl border p-5 mb-5"><h3 class="font-bold mb-3">Payment Management</h3><div id="admin-payments"></div></div>
       <div id="admin-members-section" class="admin-section bg-white rounded-xl border p-5 mb-5"><h3 class="font-bold mb-3">Members & Login (Username = MID)</h3><div id="admin-add"></div>
         <div class="overflow-x-auto mt-4"><table class="w-full text-xs text-left" id="admin-users"></table></div></div>
-      <div id="admin-finance-section" class="admin-section bg-white rounded-xl border p-5 mb-5"><h3 class="font-bold mb-1">Financial Statement Configuration</h3><p class="text-xs text-slate-500 mb-3">Add, rename, and manage the Active-Inactive status and order of Income / Expense / Asset / Liability / Equity items (Admin (IT) only).</p><div id="admin-fincfg"></div></div>
+      <div id="admin-finance-section" class="admin-section bg-white rounded-xl border p-5 mb-5"><h3 class="font-bold mb-1">Financial Statement Configuration</h3><p class="text-xs text-slate-500 mb-3">Add, rename, and manage the Active-Inactive status and order of Income / Expense / Asset / Liability / Equity items (Super Admin only).</p><div id="admin-fincfg"></div></div>
       <div id="admin-backup-section" class="admin-section bg-white rounded-xl border p-5"><h3 class="font-bold mb-3">Database Backup & Restore</h3><div id="admin-backup"></div></div>
     </section>
 
@@ -270,7 +271,7 @@
     </div>
   </div>
 </div>
-<!-- Approved payment deletion (Void) + generic info dialog (Admin IT) -->
+<!-- Approved payment deletion (Void) + generic info dialog (Super Admin) -->
 <div id="void-modal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
   <div class="bg-white rounded-xl max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
     <h3 class="text-lg font-bold text-rose-700 mb-1">Delete Approved Payment</h3>

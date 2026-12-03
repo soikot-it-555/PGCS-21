@@ -1,10 +1,10 @@
 // =====================================================================
-// Admin (IT) screens — Payment Management, Income Year Management, Installment Management
+// Super Admin screens — Payment Management, Income Year Management, Installment Management
 // Loaded after app.js and finance.js. These functions REPLACE the simpler versions in app.js
 // (same names, so renderAdmin() calls them unchanged). Data model = incomeYears / payments / paymentAudit.
-// Every mutating function re-checks isAdmin() (Admin (IT) only).
+// Every mutating function re-checks isAdmin() (Super Admin only).
 // =====================================================================
-const NO_PERM = "Only Admin (IT) can do this";
+const NO_PERM = "Only Super Admin can do this";
 const fmtDT = iso => { try { return new Date(iso).toLocaleString("en-GB", { hour12: false }); } catch { return iso || ""; } };
 const attr = s => esc(s).replace(/`/g, "&#96;");
 const fmtD = iso => iso ? iso.split("-").reverse().join("-") : "";
@@ -81,7 +81,7 @@ function renderPaymentManagement() {
 // ----- Approved payment deletion = soft delete (Voided) with confirmation dialog + reason + audit -----
 let voidId = null;
 function voidPayment(id) {
-  if (!isAdmin()) return toast("Only Admin (IT) can void an Approved Payment");
+  if (!isAdmin()) return toast("Only Super Admin can void an Approved Payment");
   const p = payments.find(x => String(x.id) === String(id));
   if (!p || ["Voided", "Deleted"].includes(p.status)) return toast("Payment not found or already voided");
   if (p.status !== "Approved") return toast("Only Approved Payments can be Voided (Cancel/Reject if Draft)");
@@ -336,7 +336,7 @@ function esRemoveAccount(i) {
   esSave({ accounts: S.accounts.filter((_, k) => k !== i) }, "Account No deleted");
 }
 
-// shortcut on the Payment Entry page (Admin (IT) only): jump straight to Payment Entry Settings
+// shortcut on the Payment Entry page (Super Admin only): jump straight to Payment Entry Settings
 function openEntrySettings() {
   if (!isAdmin()) return toast(NO_PERM);
   showPage("admin"); adminNavigate("admin-entry-section", document.querySelector('#admin-subnav [data-admin-target="admin-entry-section"]'));

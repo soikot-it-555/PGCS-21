@@ -45,7 +45,7 @@ const ok = (name, cond, extra = "") => { results.push([cond ? "PASS" : "FAIL", n
     ok("Comment months add up to the receivable (all members)", await ev(`finCompute(${T},'ALL').rows.every(x=>{const s=[...(x.receivable?.comment||'').matchAll(/\\((\\d+(?:\\.\\d+)?)\\/-\\)/g)].reduce((a,m)=>a+Number(m[1]),0);return Math.abs(s-x.recv)<.005})`));
     ok("Dashboard has 'Receivable (All Years)' column", await A.locator("#matrix th:has-text('Receivable (All Years)')").count() === 1);
 
-    // ---- Income Year creation (new Admin (IT) form)
+    // ---- Income Year creation (new Super Admin form)
     const go = sec => A.evaluate(x => adminNavigate(x, document.querySelector(`[data-admin-target="${x}"]`)), sec);
     await A.click("#nav-admin"); await go("admin-entry-section");
     ok("Income Years use a year dropdown (not a table of all years): 2 existing years listed", await A.locator("#iy-select option").count() === 2 && await A.locator("#admin-years table").count() === 0);
@@ -75,7 +75,7 @@ const ok = (name, cond, extra = "") => { results.push([cond ? "PASS" : "FAIL", n
 
     // ---- discoverability: shortcut on the Payment Entry page
     await A.click("#nav-entry");
-    ok("Admin (IT) sees the 'Payment Entry Settings' shortcut on the Payment Entry page", await A.locator("#entry-settings-link").isVisible().catch(() => false) || await ev("!document.getElementById('entry-settings-link').classList.contains('hidden')"));
+    ok("Super Admin sees the 'Payment Entry Settings' shortcut on the Payment Entry page", await A.locator("#entry-settings-link").isVisible().catch(() => false) || await ev("!document.getElementById('entry-settings-link').classList.contains('hidden')"));
     await A.evaluate(() => adminNavigate("admin-payments-section", document.querySelector('#admin-subnav [data-admin-target="admin-payments-section"]')));
     await A.click("#entry-settings-link"); await A.waitForTimeout(250);
     ok("Shortcut opens Admin -> Payment Entry Settings even if another admin tab was open", await ev("!document.getElementById('page-admin').classList.contains('hidden') && !document.getElementById('admin-entry-section').classList.contains('hidden') && document.getElementById('admin-payments-section').classList.contains('hidden')"));
@@ -186,6 +186,43 @@ const ok = (name, cond, extra = "") => { results.push([cond ? "PASS" : "FAIL", n
     ok("Approve works with an empty comment, still shows the Warning step", await A.locator("#apv-warn").evaluate(e => e.textContent.includes("Approve")) && await st(880003) === "Draft");
     await A.click("#apv-confirm"); await A.waitForTimeout(150);
     ok("Confirmed Approve sets Approved", await st(880003) === "Approved");
+
+    // ---- Personal Information: one Edit/Save; everything except Name/MID/Role is editable by its owner; Super Admin edits everyone
+    const PI = await device("P-personal", "PGCS-2114"), pe = c => PI.evaluate(c);
+    await PI.click("#nav-member-detail"); await PI.waitForTimeout(150);
+    const sec = "#member-detail-content";
+    ok("Personal Info: no standalone Mobile Save button and no always-on mobile input", await PI.locator(`${sec} button:has-text('Save')`).count() === 0 && await PI.locator("#pi-mobile-quick, #pi-mobile").count() === 0);
+    await PI.click(`${sec} button:has-text('Edit')`); await PI.waitForTimeout(100);
+    ok("Edit enables Mobile, Account No, Bank, Serial, Nominee, Relationship, NID, Present and Permanent Address", await PI.locator("#pi-mobile, #pi-account, #pi-bank, #pi-sl, #pi-nominee, #pi-relation, #pi-nid, #pi-present, #pi-permanent").count() === 9);
+    ok("Name, MID and Role stay locked (no inputs) and are marked Locked", await PI.locator(`${sec} input`).evaluateAll(a => a.every(i => !/name|mid|role/i.test(i.id))) && await PI.locator(`${sec} :text('Locked')`).count() >= 3);
+    ok("Exactly one Save button in the section while editing", await PI.locator(`${sec} button:has-text('Save')`).count() === 1);
+    await PI.fill("#pi-mobile", "12345"); await PI.fill("#pi-nominee", "Should Not Save"); await PI.click(`${sec} button:has-text('Save')`); await PI.waitForTimeout(120);
+    ok("Invalid mobile blocks the whole Save (nothing partially saved, still editing)", await pe("member('PGCS-2114').nominee!=='Should Not Save'") && await PI.locator("#pi-mobile").count() === 1);
+    await PI.fill("#pi-mobile", "01712345678"); await PI.fill("#pi-sl", String(await pe("member('PGCS-2105').sl"))); await PI.click(`${sec} button:has-text('Save')`); await PI.waitForTimeout(120);
+    ok("Duplicate Serial Number is refused (nothing saved)", await pe("member('PGCS-2114').nominee!=='Should Not Save'") && await PI.locator("#pi-sl").count() === 1);
+    const oldSl = await pe("member('PGCS-2114').sl");
+    await PI.fill("#pi-sl", String(oldSl)); await PI.fill("#pi-mobile", "+8801712345678"); await PI.fill("#pi-nominee", 'Rahim "Jr"'); await PI.fill("#pi-present", "Dhaka"); await PI.fill("#pi-account", "MY-ACC-77"); await PI.fill("#pi-bank", "My Own Bank"); await PI.click(`${sec} button:has-text('Save')`); await PI.waitForTimeout(150);
+    ok("Single Save stores Mobile (normalised) + Nominee + Address together", await pe("(()=>{const m=member('PGCS-2114');return m.mobile==='01712345678'&&m.nominee==='Rahim \"Jr\"'&&m.presentAddress==='Dhaka'})()"));
+    ok("Member can change his own Account Number and Bank (system data)", await pe("(()=>{const m=member('PGCS-2114');return m.accountNo==='MY-ACC-77'&&m.bank==='My Own Bank'})()") && await PI.locator(sec).evaluate(e => e.textContent.includes("MY-ACC-77") && e.textContent.includes("My Own Bank")));
+    ok("Name, MID and Role unchanged after Save", await pe("(()=>{const m=member('PGCS-2114');return m.mid==='PGCS-2114'&&!!m.name&&!!m.role})()") && await PI.locator("#pi-mobile").count() === 0);
+    ok("A member cannot edit another member's data or his own Name / Role", await pe("(()=>{const o=member('PGCS-2105').mobile,n=member('PGCS-2114').name,r=member('PGCS-2114').role;updMember('PGCS-2105','mobile','01800000000');updMember('PGCS-2114','name','Hacker');updMember('PGCS-2114','role','Boss');return member('PGCS-2105').mobile===o&&member('PGCS-2114').name===n&&member('PGCS-2114').role===r})()"));
+    ok("Member has no 'View / Edit' column in the directory", await PI.locator("#member-directory-container").evaluate(e => e.classList.contains("hidden")));
+    await PI.click(`${sec} button:has-text('Edit')`); await PI.fill("#pi-mobile", "01999999999"); await PI.fill("#pi-nominee", "Temp"); await PI.fill("#pi-account", "TEMP"); await PI.click(`${sec} button:has-text('Cancel')`); await PI.waitForTimeout(100);
+    ok("Cancel reverts Mobile, Account and the other fields", await pe("(()=>{const m=member('PGCS-2114');return m.mobile==='01712345678'&&m.accountNo==='MY-ACC-77'&&m.nominee==='Rahim \"Jr\"'})()") && await PI.locator(sec).evaluate(e => e.textContent.includes("01712345678") && !e.textContent.includes("01999999999")));
+
+    // Super Admin: sees every member in the directory and can open + edit each one
+    ok("Role is shown as 'Super Admin' (not 'Admin (IT)')", (await A.locator("#who").innerText()).includes("Super Admin") && !(await A.locator("body").innerText()).includes("Admin (IT)"));
+    await A.waitForFunction(() => member("PGCS-2114").accountNo === "MY-ACC-77", null, { timeout: 15000 });   // member device -> Super Admin device sync
+    await A.click("#nav-member-detail"); await A.waitForTimeout(150);
+    ok("Super Admin sees a View / Edit button for every member in the directory", await A.locator("#member-directory-body button:has-text('View / Edit')").count() === await ev("MEMBERS.length"));
+    await A.fill("#member-search", "PGCS-2114"); await A.waitForTimeout(100);
+    await A.click("#member-directory-body tr:has-text('PGCS-2114') button:has-text('View / Edit')"); await A.waitForTimeout(200);
+    ok("Super Admin sees the selected member's own data + a banner", await A.locator("#member-detail-content").evaluate(e => e.textContent.includes("MY-ACC-77") && e.textContent.includes("Viewing / editing")));
+    await A.click("#member-detail-content button:has-text('Edit')"); await A.fill("#pi-account", "ADMIN-SET-1"); await A.fill("#pi-mobile", "01311111111"); await A.fill("#pi-bank", "Bank By Admin"); await A.click("#member-detail-content button:has-text('Save')"); await A.waitForTimeout(150);
+    ok("Super Admin edit is saved on that member (not on himself)", await ev("(()=>{const m=member('PGCS-2114'),me=member('PGCS-2105');return m.accountNo==='ADMIN-SET-1'&&m.mobile==='01311111111'&&m.bank==='Bank By Admin'&&me.accountNo!=='ADMIN-SET-1'})()"));
+    ok("Super Admin still cannot edit Name / MID / Role in this form", await A.locator("#member-detail-content input").evaluateAll(a => a.every(i => !/name|mid|role/i.test(i.id))));
+    await A.click("#nav-member-detail"); await A.waitForTimeout(150);
+    ok("Sidebar 'Members' Detail' returns Super Admin to his own profile", await A.locator("#member-detail-content").evaluate(e => !e.textContent.includes("Viewing / editing")));
 
     // ---- responsive design: mobile navigation is a left drawer opened by the hamburger button; nothing overflows sideways
     const M = await device("M-mobile", "PGCS-2114", { width: 390, height: 844 });

@@ -1,7 +1,7 @@
 // ---------- Config ----------
 const DEFAULT_MEMBER_PASS = "pgcs1234";               // Members' default password
 const ACCESS_ROLES = {
-  adminIT: "Admin (IT)",
+  adminIT: "Super Admin",
   admin: "Admin",
   member: "Member"
 };
@@ -46,7 +46,7 @@ const KEY = "pgcs_payments_v3", PWKEY = "pgcs_passwords_v1";
 let payments = JSON.parse(localStorage.getItem(KEY)) || INITIAL_PAYMENTS.map(p => ({ ...p }));
 let pw = JSON.parse(localStorage.getItem(PWKEY)) || {};
 let session = JSON.parse(sessionStorage.getItem("pgcs_session") || "null");
-let chart = null, lastSelectedAccount = "", personalEditMode = false;
+let chart = null, lastSelectedAccount = "", personalEditMode = false, detailMid = null;   // detailMid: member shown in Members' Detail (Super Admin can pick anyone)
 const save = () => localStorage.setItem(KEY, JSON.stringify(payments));
 const $ = id => document.getElementById(String(id).replace(/^#/, ""));
 const fy = () => $("fy-select").value;
@@ -92,6 +92,7 @@ const accessRole = m => Object.hasOwn(ACCESS_ROLES, m?.accessRole) ? m.accessRol
 const currentRole = () => session?.role;
 const isAdmin = () => currentRole() === "adminIT";
 const isApprover = () => isAdmin() || currentRole() === "admin";
+const viewMid = () => (isAdmin() && detailMid && member(detailMid)) ? detailMid : session.mid;
 const canAccessPage = page => ({
   adminIT: ["dashboard", "entry", "approvals", "admin", "reports", "member-detail", "financial"],
   admin: ["dashboard", "entry", "approvals", "reports", "member-detail", "financial"],
@@ -119,7 +120,7 @@ $("loginForm").addEventListener("submit", e => {
   const u = $("login-user").value.trim(), p = $("login-pass").value;
   const m = MEMBERS.find(x => x.mid.toLowerCase() === u.toLowerCase());
   if (!m || m.loginOff || p !== (pw[m.mid] || DEFAULT_MEMBER_PASS)) {
-    $("login-err").textContent = m?.loginOff ? "This account is disabled — contact Admin (IT)" : "Wrong username/MID or password";
+    $("login-err").textContent = m?.loginOff ? "This account is disabled — contact Super Admin" : "Wrong username/MID or password";
     $("login-err").classList.remove("hidden");
     return;
   }
@@ -140,10 +141,10 @@ function resetData() {
   payments = INITIAL_PAYMENTS.map(p => ({ ...p })); save(); refreshAll(); toast("Reset completed");
 }
 
-// ---------- Database Backup / Restore (Admin IT only) ----------
+// ---------- Database Backup / Restore (Super Admin only) ----------
 const BACKUP_KEYS = [MKEY, SKEY, KEY, PWKEY, IYKEY, PAKEY];
 function downloadDatabaseBackup() {
-  if (!isAdmin()) return toast("Only Admin (IT) can take a Backup");
+  if (!isAdmin()) return toast("Only Super Admin can take a Backup");
   const data = {};
   BACKUP_KEYS.forEach(key => { data[key] = localStorage.getItem(key); });
   const backup = {
@@ -162,7 +163,7 @@ function downloadDatabaseBackup() {
   toast("Database Backup downloaded");
 }
 async function restoreDatabaseBackup(file) {
-  if (!isAdmin()) return toast("Only Admin (IT) can Restore");
+  if (!isAdmin()) return toast("Only Super Admin can Restore");
   if (!file) return;
   try {
     const backup = JSON.parse(await file.text());
@@ -278,7 +279,7 @@ const statusChip = s => `<span class="chip ${s === "Approved" ? "bg-emerald-100 
 
 // ---------- Members' Detail ----------
 function renderMemberDetail() {
-  const currentMid = session.mid;
+  const currentMid = viewMid();
   const m = member(currentMid);
 
   if (!m) {
@@ -298,8 +299,10 @@ function renderMemberDetail() {
 
   const dueInstallments = paymentDetails.filter(p => p.cell.due > 0);
 
-  const canEditPersonal = !!session;
+  const canEditPersonal = !!session && (isAdmin() || currentMid === session.mid);   // own data for everyone; Super Admin: every member
+  const lockTag = ` <span class="text-xs text-slate-400" title="Locked — cannot be edited here">🔒 Locked</span>`;
   $("member-detail-content").innerHTML = `
+    ${currentMid !== session.mid ? `<div class="bg-sky-50 border border-sky-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm"><span>Viewing / editing <b>${esc(m.name)}</b> (<span class="font-mono">${esc(m.mid)}</span>) as Super Admin</span><button onclick="openMyDetail()" class="bg-slate-700 hover:bg-slate-800 text-white text-xs px-3 py-1.5 rounded-lg">← My own profile</button></div>` : ""}
     <!-- Personal Information Card -->
     <div class="bg-white rounded-xl border p-6">
       <div class="flex items-center justify-between mb-4">
@@ -312,54 +315,53 @@ function renderMemberDetail() {
       </div>
       <div class="grid md:grid-cols-2 gap-4">
         <div>
-          <p class="text-sm text-slate-500">Name</p>
+          <p class="text-sm text-slate-500">Name${personalEditMode ? lockTag : ""}</p>
           <p class="font-semibold">${m.name}</p>
         </div>
         <div>
-          <p class="text-sm text-slate-500">Member ID (MID)</p>
+          <p class="text-sm text-slate-500">Member ID (MID)${personalEditMode ? lockTag : ""}</p>
           <p class="font-semibold font-mono">${m.mid}</p>
         </div>
         <div>
-          <p class="text-sm text-slate-500">Role</p>
+          <p class="text-sm text-slate-500">Role${personalEditMode ? lockTag : ""}</p>
           <p class="font-semibold">${m.role}</p>
         </div>
         <div>
           <p class="text-sm text-slate-500">Account Number</p>
-          <p class="font-semibold font-mono">${m.accountNo || "N/A"}</p>
+          ${personalEditMode ? `<input type="text" id="pi-account" class="border rounded p-2 w-full text-sm font-mono mt-1" value="${esc(m.accountNo || "")}">` : `<p class="font-semibold font-mono">${esc(m.accountNo) || "N/A"}</p>`}
         </div>
         <div>
           <p class="text-sm text-slate-500">Bank</p>
-          <p class="font-semibold">${S.bank}</p>
+          ${personalEditMode ? `<input type="text" id="pi-bank" class="border rounded p-2 w-full text-sm mt-1" value="${esc(m.bank || S.bank)}">` : `<p class="font-semibold">${esc(m.bank || S.bank)}</p>`}
         </div>
         <div>
           <p class="text-sm text-slate-500">Serial Number</p>
-          <p class="font-semibold">${m.sl}</p>
+          ${personalEditMode ? `<input type="number" min="1" step="1" id="pi-sl" class="border rounded p-2 w-full text-sm font-mono mt-1" value="${esc(m.sl)}">` : `<p class="font-semibold">${esc(m.sl)}</p>`}
         </div>
         <div>
           <p class="text-sm text-slate-500">Mobile Number</p>
-          <div class="flex gap-2 mt-1"><input type="tel" id="pi-mobile-quick" class="border rounded p-2 w-full text-sm font-mono" placeholder="01XXXXXXXXX" value="${m.mobile || ""}">
-            <button onclick="saveMobile()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs px-3 rounded-lg">Save</button></div>
+          ${personalEditMode ? `<input type="tel" id="pi-mobile" class="border rounded p-2 w-full text-sm font-mono mt-1" placeholder="01XXXXXXXXX" value="${esc(m.mobile || "")}">` : `<p class="font-semibold font-mono">${esc(m.mobile) || "—"}</p>`}
         </div>
         ${personalEditMode ? `
         <div>
           <p class="text-xs text-slate-500">Nominee</p>
-          <input type="text" id="pi-nominee" class="border rounded p-2 w-full text-sm" value="${m.nominee || ""}">
+          <input type="text" id="pi-nominee" class="border rounded p-2 w-full text-sm" value="${esc(m.nominee || "")}">
         </div>
         <div>
           <p class="text-xs text-slate-500">Relationship with Nominee</p>
-          <input type="text" id="pi-relation" class="border rounded p-2 w-full text-sm" value="${m.nomineeRelation || ""}">
+          <input type="text" id="pi-relation" class="border rounded p-2 w-full text-sm" value="${esc(m.nomineeRelation || "")}">
         </div>
         <div>
           <p class="text-xs text-slate-500">Nominee NID</p>
-          <input type="text" id="pi-nid" class="border rounded p-2 w-full text-sm font-mono" value="${m.nomineeNID || ""}">
+          <input type="text" id="pi-nid" class="border rounded p-2 w-full text-sm font-mono" value="${esc(m.nomineeNID || "")}">
         </div>
         <div>
           <p class="text-xs text-slate-500">Present Address</p>
-          <input type="text" id="pi-present" class="border rounded p-2 w-full text-sm" value="${m.presentAddress || ""}">
+          <input type="text" id="pi-present" class="border rounded p-2 w-full text-sm" value="${esc(m.presentAddress || "")}">
         </div>
         <div>
           <p class="text-xs text-slate-500">Permanent Address</p>
-          <input type="text" id="pi-permanent" class="border rounded p-2 w-full text-sm" value="${m.permanentAddress || ""}">
+          <input type="text" id="pi-permanent" class="border rounded p-2 w-full text-sm" value="${esc(m.permanentAddress || "")}">
         </div>
         ` : `
         <div>
@@ -481,25 +483,40 @@ function renderMemberDetail() {
 
 // ---------- Personal Info Edit Helpers ----------
 function togglePersonalEdit() { personalEditMode = !personalEditMode; renderMemberDetail(); }
+function openMyDetail() { detailMid = null; personalEditMode = false; showPage("member-detail"); }
+function viewMember(mid) {            // Super Admin: open any member's full details (editable)
+  if (!isAdmin() || !member(mid)) return;
+  detailMid = mid === session.mid ? null : mid; personalEditMode = false;
+  showPage("member-detail"); window.scrollTo({ top: 0, behavior: "smooth" });
+}
 function savePersonalInfo() {
-  const fields = ["nominee", "nomineeRelation", "nomineeNID", "presentAddress", "permanentAddress"];
-  const ids = ["pi-nominee", "pi-relation", "pi-nid", "pi-present", "pi-permanent"];
-  fields.forEach((f, i) => { updMember(session.mid, f, $(ids[i]).value.trim()); });
+  const mid = viewMid(), m = member(mid);
+  if (!m || !(isAdmin() || mid === session.mid)) return toast("No permission to edit this member");
+  const v = id => $(id) ? $(id).value.trim() : null;
+  const rawMobile = v("pi-mobile"), mobile = rawMobile ? normMobile(rawMobile) : "";
+  if (mobile && !/^01\d{9}$/.test(mobile)) return toast("Enter a valid mobile number (01XXXXXXXXX)");   // nothing is saved if any field is invalid
+  const slRaw = v("pi-sl"), sl = slRaw === null ? null : Number(slRaw);
+  if (sl !== null) {
+    if (!/^\d+$/.test(slRaw) || sl < 1) return toast("Serial Number must be a whole number (1 or more)");
+    const clash = MEMBERS.find(x => x.mid !== mid && Number(x.sl) === sl);
+    if (clash) return toast(`Serial Number ${sl} is already used by ${clash.name} (${clash.mid})`);
+  }
+  const bank = v("pi-bank");
+  const changes = [["mobile", rawMobile === null ? null : mobile], ["nominee", v("pi-nominee")], ["nomineeRelation", v("pi-relation")], ["nomineeNID", v("pi-nid")], ["presentAddress", v("pi-present")], ["permanentAddress", v("pi-permanent")],
+    ["accountNo", v("pi-account")], ["sl", sl], ["bank", bank !== null && bank !== (m.bank || S.bank) ? bank : null]];   // Name, MID, Role are never part of this form
+  changes.forEach(([f, val]) => { if (val !== null) updMember(mid, f, val); });
   personalEditMode = false;
   renderMemberDetail();
+  if (!$("member-directory-container").classList.contains("hidden")) renderMemberDirectory();
   toast("Personal information updated");
 }
 
 function normMobile(v) { let s = String(v).replace(/[\s-]/g, ""); if (s.startsWith("+88")) s = s.slice(3); else if (s.startsWith("88") && s.length === 13) s = s.slice(2); return s; }
-function saveMobile() {
-  const raw = $("pi-mobile-quick").value.trim(), v = raw ? normMobile(raw) : "";
-  if (v && !/^01\d{9}$/.test(v)) return toast("Enter a valid mobile number (01XXXXXXXXX)");
-  updMember(session.mid, "mobile", v); renderMemberDetail(); toast("Mobile number updated");
-}
 
 // ---------- Members' Directory ----------
 function renderMemberDirectory() {
   const q = ($("member-search").value || "").toLowerCase().trim();
+  $("dir-action-th").classList.toggle("hidden", !isAdmin());
   const list = MEMBERS.filter(m => !q || m.mid.toLowerCase().includes(q) || m.name.toLowerCase().includes(q) || (m.accountNo || "").toLowerCase().includes(q));
   $("member-directory-body").innerHTML = list.map(m => `
     <tr class="border-b hover:bg-slate-50">
@@ -515,8 +532,9 @@ function renderMemberDirectory() {
       <td class="p-3 font-mono text-slate-600">${m.accountNo || "—"}</td>
       <td class="p-3 text-slate-600">${m.role}</td>
       <td class="p-3"><span class="chip ${m.status === "Active" ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}">${m.status}</span></td>
+      ${isAdmin() ? `<td class="p-3 whitespace-nowrap"><button type="button" onclick="viewMember('${m.mid}')" class="text-sky-700 font-semibold hover:underline">View / Edit</button></td>` : ""}
     </tr>`).join("");
-  if (q && list.length === 0) $("member-directory-body").innerHTML = '<tr><td colspan="11" class="p-4 text-center text-slate-500">No members found</td></tr>';
+  if (q && list.length === 0) $("member-directory-body").innerHTML = '<tr><td colspan="13" class="p-4 text-center text-slate-500">No members found</td></tr>';
   $("member-count").textContent = list.length + " members";
 }
 
@@ -525,7 +543,7 @@ function directoryRows() {
 }
 const DIR_HEAD = ["SL", "MID", "Name", "Nominee", "Relationship", "Nominee NID", "Present Address", "Permanent Address", "Mobile", "Account No", "Role", "Status"];
 function downloadMembersDirectoryPDF() {
-  if (!isApprover()) return toast("Only Admin / Admin (IT) can download");
+  if (!isApprover()) return toast("Only Admin / Super Admin can download");
   const { jsPDF } = window.jspdf, doc = new jsPDF({ orientation: "landscape" });
   const y = pdfHead(doc, "PGCS-21 — Members' Directory (" + new Date().toLocaleDateString("en-GB") + ")");
   safeTable(doc, { ...tblStyle, startY: y, styles: { ...tblStyle.styles, fontSize: 7, cellPadding: 1.5 }, head: [DIR_HEAD], body: directoryRows(),
@@ -534,7 +552,7 @@ function downloadMembersDirectoryPDF() {
   toast("Members' Directory PDF downloaded");
 }
 function exportMemberListExcel() {
-  if (!isApprover()) return toast("Only Admin / Admin (IT) can download");
+  if (!isApprover()) return toast("Only Admin / Super Admin can download");
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([DIR_HEAD, ...directoryRows()]), "Members Directory");
   XLSX.writeFile(wb, "PGCS-21_Members_Directory.xlsx");
@@ -687,7 +705,7 @@ $("paymentForm").addEventListener("submit", e => {
 // Pending Approvals = responsive cards. Approve (comment optional) / Reject and Delete (comment required).
 // Every action goes through a Warning confirmation (action + comment + impact) before anything is changed.
 const APV = {
-  Approved: { label: "Approve", title: "Approve Payment", btn: "bg-emerald-600", required: false, warn: "The payment becomes <b>Approved</b>: it is added to the member's Paid amount, the Receivable, the Dashboard and the Financial Statement. An Approved payment can no longer be edited (it can only be Voided by Admin (IT))." },
+  Approved: { label: "Approve", title: "Approve Payment", btn: "bg-emerald-600", required: false, warn: "The payment becomes <b>Approved</b>: it is added to the member's Paid amount, the Receivable, the Dashboard and the Financial Statement. An Approved payment can no longer be edited (it can only be Voided by Super Admin)." },
   Rejected: { label: "Reject", title: "Reject Payment", btn: "bg-amber-600", required: true, warn: "The payment status changes from Draft to <b>Rejected</b>. It will not count towards the member's Paid amount and leaves this list." },
   Deleted:  { label: "Delete", title: "Delete Payment", btn: "bg-rose-600", required: true, warn: "The payment is <b>deleted</b> and removed from this list. For audit safety the record is kept as <b>Voided</b> (with your comment, your MID and the date) and cannot be restored or edited. It never counts towards any total." }
 };
@@ -702,7 +720,7 @@ function renderApprovals() {
   const rows = payments.filter(p => p.status === "Draft");
   const del = p => adminIT
     ? `<button type="button" onclick="approvalAction(${p.id},'Deleted')" class="apv-btn bg-rose-600 text-white">Delete</button>`
-    : `<button type="button" disabled title="Only Admin (IT) can delete" class="apv-btn bg-slate-200 text-slate-400 cursor-not-allowed">Delete</button>`;
+    : `<button type="button" disabled title="Only Super Admin can delete" class="apv-btn bg-slate-200 text-slate-400 cursor-not-allowed">Delete</button>`;
   $("approvals-cards").innerHTML = rows.map(p => `<article class="apv-card" data-pay-id="${p.id}">
       <div class="flex justify-between items-start gap-2 mb-2"><div><p class="text-xs text-slate-500">Payment ID</p><h3 class="font-bold text-base">#${E(p.id)} · ${E(apvLabel(p))}</h3></div>${statusChip(p.status)}</div>
       <dl class="apv-dl">
@@ -721,7 +739,7 @@ function renderApprovals() {
 // Opens the comment dialog. (setStatus keeps its name: Payment Management buttons in admin-ext.js call it too.)
 function approvalAction(id, action) {
   const cfg = APV[action]; if (!cfg || !isApprover()) return;
-  if (action === "Deleted" && !isAdmin()) return toast("Only Admin (IT) can delete a payment");
+  if (action === "Deleted" && !isAdmin()) return toast("Only Super Admin can delete a payment");
   const p = payments.find(x => String(x.id) === String(id) && x.status === "Draft");
   if (!p) return toast("Only Draft payments can be approved, rejected or deleted");
   apvState = { id: p.id, action };
@@ -764,7 +782,7 @@ function confirmApproval() {
   toast(action === "Approved" ? "Approved" : action === "Rejected" ? "Rejected" : `Payment #${p.id} deleted (kept as Voided)`);
 }
 function voidPayment(id) {
-  if (!isAdmin()) return toast("Only Admin (IT) can void an Approved Payment");
+  if (!isAdmin()) return toast("Only Super Admin can void an Approved Payment");
   const p = payments.find(x => String(x.id) === String(id));
   if (!p || ["Voided", "Deleted"].includes(p.status)) return toast("Payment not found or already voided");
   if (p.status !== "Approved") return toast("Only Approved payments can be voided (for Draft, Cancel/Reject instead)");
@@ -973,7 +991,7 @@ const { jsPDF } = window.jspdf;
 
 // ---------- Navigation ----------
 function adminNavigate(target, button) {
-  if (!isAdmin()) return toast("Only Admin (IT) can view this section");
+  if (!isAdmin()) return toast("Only Super Admin can view this section");
   document.querySelectorAll("#admin-subnav .admin-subnav-btn").forEach(b => b.classList.toggle("active", b === button));
   document.querySelectorAll("#page-admin .admin-section").forEach(section => section.classList.toggle("hidden", section.id !== target));
   $(target)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1271,13 +1289,14 @@ function deleteInstallment(key) {
   }
 }
 function updMember(mid, f, v) {
-  if (!["name", "accountNo", "role", "status", "loginOff", "mobile", "nominee", "nomineeRelation", "nomineeNID", "presentAddress", "permanentAddress", "cancelDate"].includes(f)) return;
-if (!isAdmin() && !["mobile", "nominee", "nomineeRelation", "nomineeNID", "presentAddress", "permanentAddress"].includes(f)) return;
+  if (!["name", "accountNo", "role", "status", "loginOff", "mobile", "nominee", "nomineeRelation", "nomineeNID", "presentAddress", "permanentAddress", "cancelDate", "bank", "sl"].includes(f)) return;
+  // A member may change only his own personal data (never Name / Role / status / login); Super Admin may change anyone's
+  if (!isAdmin() && (mid !== session?.mid || !["mobile", "nominee", "nomineeRelation", "nomineeNID", "presentAddress", "permanentAddress", "accountNo", "bank", "sl"].includes(f))) return;
   const m = member(mid);
   if (!m) return toast("Member not found");
   if (f === "loginOff" && v && accessRole(m) === "adminIT" && MEMBERS.filter(x => accessRole(x) === "adminIT").length === 1) {
     renderAdmin();
-    return toast("The only Admin (IT) login cannot be disabled");
+    return toast("The only Super Admin login cannot be disabled");
   }
   if (f === "status") {                       // Cancel / reactivate membership
     if (v === "Withdrawn" && m.status !== "Withdrawn") {
@@ -1290,6 +1309,12 @@ if (!isAdmin() && !["mobile", "nominee", "nomineeRelation", "nomineeNID", "prese
     } else if (v === "Active") delete m.cancelDate;
   }
   if (f === "cancelDate" && v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+  if (f === "sl") {
+    v = Number(v);
+    if (!Number.isInteger(v) || v < 1) return toast("Serial Number must be a whole number (1 or more)");
+    const clash = MEMBERS.find(x => x.mid !== mid && Number(x.sl) === v);
+    if (clash) return toast(`Serial Number ${v} is already used by ${clash.name} (${clash.mid})`);
+  }
   m[f] = v; saveMembers(); refreshAll();
 }
 function setAccessRole(mid, role) {
@@ -1298,7 +1323,7 @@ function setAccessRole(mid, role) {
   if (!m) return toast("Member not found");
   if (accessRole(m) === "adminIT" && role !== "adminIT" && MEMBERS.filter(x => accessRole(x) === "adminIT").length === 1) {
     renderAdmin();
-    return toast("There must be at least one Admin (IT)");
+    return toast("There must be at least one Super Admin");
   }
   m.accessRole = role;
   saveMembers();
@@ -1366,7 +1391,7 @@ function addMember() {
 function delMember(mid) {
   if (!isAdmin()) return;
   const m = member(mid);
-  if (m && accessRole(m) === "adminIT" && MEMBERS.filter(x => accessRole(x) === "adminIT").length === 1) return toast("The only Admin (IT) cannot be deleted");
+  if (m && accessRole(m) === "adminIT" && MEMBERS.filter(x => accessRole(x) === "adminIT").length === 1) return toast("The only Super Admin cannot be deleted");
   if (payments.some(p => p.mid === mid)) return toast("A member with payments cannot be deleted — set Status to 'Withdrawn'");
   if (confirm("Delete " + mid + "?")) { MEMBERS.splice(MEMBERS.findIndex(m => m.mid === mid), 1); saveMembers(); refreshAll(); }
 }
@@ -1397,7 +1422,7 @@ function startApp() {
   $("entry-member").disabled = !isAdmin(); $("entry-member").onchange = fillAccount;
   $("entry-account").onchange = handleAccountChange;
   $("report-member-select").innerHTML = MEMBERS.map(m => `<option value="${m.mid}">${m.name} (${m.mid})</option>`).join("");
-  $("entry-note").textContent = isAdmin() ? "As Admin (IT), you can enter for any member; it stays Draft until approved." : "You can only add your own payment. It will appear in the final database once Admin approves.";
+  $("entry-note").textContent = isAdmin() ? "As Super Admin, you can enter for any member; it stays Draft until approved." : "You can only add your own payment. It will appear in the final database once Admin approves.";
   $("fy-select").onchange();
   fillAccount();
   showPage(isAdmin() ? "dashboard" : currentRole() === "admin" ? "approvals" : "entry");
