@@ -222,26 +222,34 @@
     <!-- Financial Statement -->
     <section id="page-financial" class="page-section hidden"><div id="fin-root"></div></section>
 
-    <!-- Reports -->
+    <!-- Reports (unified) -->
     <section id="page-reports" class="page-section hidden">
-      <h2 class="text-2xl font-bold mb-4">Reports</h2>
-      <div class="grid md:grid-cols-2 gap-5">
-        <div class="bg-white p-6 rounded-xl border">
-          <h3 class="font-bold mb-2">Annual Summary</h3>
-          <div class="flex gap-3"><button onclick="exportSummaryPDF()" class="bg-rose-600 text-white px-4 py-2 rounded-lg text-sm">PDF</button>
-          <button onclick="exportFullExcel()" class="bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm">Excel</button></div>
-        </div>
-        <div class="bg-white p-6 rounded-xl border">
-          <h3 class="font-bold mb-2">Report by Installment</h3>
-          <div class="flex gap-3"><select id="report-month-select" class="border rounded-lg px-3 py-2 text-sm flex-1"></select>
-          <button onclick="exportMonthlyPDF()" class="bg-slate-800 text-white px-4 py-2 rounded-lg text-sm">PDF</button></div>
-        </div>
-        <div class="bg-white p-6 rounded-xl border md:col-span-2">
-          <h3 class="font-bold mb-2">Individual Report</h3>
-          <div class="flex gap-3"><select id="report-member-select" class="border rounded-lg px-3 py-2 text-sm flex-1"></select>
-          <button onclick="exportIndividualPDF($('report-member-select').value)" class="bg-sky-700 text-white px-4 py-2 rounded-lg text-sm">PDF</button></div>
-        </div>
+      <div class="page-head">
+        <h2>Reports</h2>
+        <p>Select any report across the website, apply report-specific filters, preview live and download as PDF.</p>
       </div>
+
+      <div class="bg-white rounded-xl border p-5 mb-5">
+        <div class="grid md:grid-cols-4 gap-3 items-end">
+          <div>
+            <label class="lbl block text-xs text-slate-500 mb-1">Report</label>
+            <select id="report-select" class="w-full border rounded-lg px-3 py-2 text-sm bg-white" onchange="renderReports()"></select>
+          </div>
+          <div>
+            <label class="lbl block text-xs text-slate-500 mb-1">Financial Year</label>
+            <select id="report-fy-select" class="w-full border rounded-lg px-3 py-2 text-sm bg-white" onchange="renderReports()"></select>
+          </div>
+          <div id="report-filter-wrap" class="md:col-span-2"></div>
+        </div>
+        <p id="report-hint" class="text-xs text-slate-500 mt-3"></p>
+      </div>
+
+      <div class="flex gap-3 mb-4">
+        <button onclick="renderReportPreview()" class="bg-slate-800 hover:bg-slate-900 text-white px-4 py-2 rounded-lg text-sm">Refresh Preview</button>
+        <button onclick="downloadReportPDF()" class="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-lg text-sm font-semibold">📄 Download PDF</button>
+      </div>
+
+      <div id="report-preview" class="bg-white rounded-xl border overflow-x-auto"></div>
     </section>
   </main>
 </div>

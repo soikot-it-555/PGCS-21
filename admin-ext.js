@@ -21,7 +21,11 @@ function afterYearChange() {
   const sel = $("fy-select"), keep = sel.value;
   sel.innerHTML = Object.keys(YEARS).reverse().map(y => `<option>${y}</option>`).join("");
   if (YEARS[keep]) sel.value = keep;
-  $("report-month-select").innerHTML = insts().map(i => `<option>${i.key}</option>`).join("");
+  const rms = $("report-month-select");
+  if (rms) rms.innerHTML = insts().map(i => `<option>${i.key}</option>`).join("");
+  // Unified Reports page: refresh Financial Year options and report-specific filters after a year change
+  if (typeof renderReportFyOptions === "function") renderReportFyOptions();
+  if ($("page-reports") && !$("page-reports").classList.contains("hidden") && typeof renderReports === "function") renderReports();
   renderEntryOptions(); refreshAll();
 }
 function iyCommit(fn) {

@@ -196,9 +196,10 @@ const sameMonth = i => i.due.slice(0, 7) === today.toISOString().slice(0, 7);
 const paidOf = (mid, key, st = "Approved") => {
   const current = insts().find(i => i.id === key || i.key === key || i.name === key);
   const keys = new Set([key, current?.id, current?.key, current?.name].filter(Boolean));
-  return payments.filter(p => p.fy === fy() && p.mid === mid && (keys.has(p.inst) || keys.has(p.instId)) && (st === "Approved" ? paymentCounts(p) : p.status === st)).reduce((s, p) => s + Number(p.amount || 0), 0);
+  return payments.filter(p => p.fy === fy() && p.mid === mid && (keys.has(p.inst) || keys.has(p.instId)) && (st === "Approved" ? paymentCounts(p) && (!p.date || p.date <= todayISO()) : p.status === st)).reduce((s, p) => s + Number(p.amount || 0), 0);
 };
 
+const futureDatedOf = (mid, key) => { const cur = insts().find(i => i.id === key || i.key === key || i.name === key), ks = new Set([key, cur?.id, cur?.key, cur?.name].filter(Boolean)); return payments.filter(p => p.fy === fy() && p.mid === mid && (ks.has(p.inst) || ks.has(p.instId)) && paymentCounts(p) && p.date && p.date > todayISO()).reduce((s, p) => s + Number(p.amount || 0), 0); };
 function cell(m, i) {
   const paid = paidOf(m.mid, i.id || i.key), draft = paidOf(m.mid, i.id || i.key, "Draft"), left = Math.max(0, Number(i.amount || 0) - paid);
   const due = receivableDue(m, { ...i, fy: fy() }, todayISO());     // same engine as the Financial Statement
@@ -561,6 +562,7 @@ function exportMemberListExcel() {
 
 // ---------- Entry ----------
 function renderEntryOptions() {
+  if ($("entry-date")) $("entry-date").max = todayISO();   // a future Payment Date is never counted in Due/Receivable
   const open = S.formOpen || isAdmin();
   $("form-closed").classList.toggle("hidden", open); $("paymentForm").classList.toggle("hidden", !open);
   $("entry-method").innerHTML = S.methods.map(x => `<option>${x}</option>`).join("");
@@ -579,7 +581,7 @@ function renderInstallmentCheckboxes() {
   container.innerHTML = availableInsts.map(i => {
     const paid = paidOf(mid, i.key);
     const isPaid = paid >= i.amount;
-    const hasDraft = paidOf(mid, i.key, "Draft") > 0;
+    const hasDraft = paidOf(mid, i.key, "Draft") > 0, hasFuture = futureDatedOf(mid, i.key) > 0;
 
     return `<label class="flex items-center gap-2 text-sm ${isPaid ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-white'} p-2 rounded">
       <input type="checkbox"
@@ -588,7 +590,7 @@ function renderInstallmentCheckboxes() {
         data-amount="${i.amount}"
         ${isPaid ? 'checked disabled' : ''}
         onchange="syncAmount()">
-      <span>${i.key} (Tk ${i.amount})${isPaid ? ' ✓' : hasDraft ? ' ⏳' : ''}</span>
+      <span>${i.key} (Tk ${i.amount})${isPaid ? ' ✓' : hasFuture ? ' ⚠ Payment date is in the future — not counted yet' : hasDraft ? ' ⏳' : ''}</span>
     </label>`;
   }).join("");
 }
@@ -678,6 +680,7 @@ $("paymentForm").addEventListener("submit", e => {
   const mid = isAdmin() ? $("entry-member").value : session.mid;
   const method = $("entry-method").value;
   const date = $("entry-date").value;
+  if (date > todayISO()) return toast("Payment Date cannot be in the future — please check the date (day/month/year)");
   const totalAmount = Number($("entry-amount").value);
   const account = $("entry-account").value;
   const bank = $("entry-bank").value;
@@ -1001,7 +1004,310 @@ function exportDashboardTablePDF() {
   doc.save(`PGCS_${fy()}_Dashboard_Table.pdf`);
   toast("Dashboard Table PDF Downloaded");
 }
-const { jsPDF } = window.jspdf;
+
+// ---------- Unified Reports (Reports page) ----------
+// Collects every member/payment report across the website into a single selector
+// on the Reports page, with a page-local Financial Year filter, report-specific
+// dynamic filters, a live HTML preview and PDF download (same branding helpers).
+const REPORTS = [
+  { id: "members-due", label: "Members & Due", desc: "All members with paid and due status per installment (same engine as Dashboard)." },
+  { id: "annual-summary", label: "Annual Summary", desc: "Total amount paid by each member in the selected financial year." },
+  { id: "by-installment", label: "Report by Installment", desc: "Payment status of a single installment across all members." },
+  { id: "individual", label: "Individual Report", desc: "Payment statement of a specific single member (member selector shown when chosen)." }
+];
+
+function reportFy() { return $("report-fy-select") ? $("report-fy-select").value : "All"; }
+
+function renderReportFyOptions() {
+  const sel = $("report-fy-select");
+  if (!sel) return;
+  const keep = sel.value;
+  const years = Object.keys(YEARS).slice().sort();
+  sel.innerHTML = `<option value="All">All (all years)</option>` + years.map(y => `<option value="${escH(y)}">${escH(y)}</option>`).join("");
+  if (years.includes(keep)) sel.value = keep; else sel.value = "All";
+}
+
+function reportInstallments() {
+  const y = reportFy();
+  if (y === "All") return allInstallments();
+  return (YEARS[y] || []).map(i => ({ ...i, fy: y }));
+}
+
+function instPaidOf(mid, i) {
+  return payments.filter(p => paymentCounts(p) && (!p.date || p.date <= todayISO()) && p.mid === mid && paymentMatchesInstallment(p, i))
+    .reduce((s, p) => s + Number(p.amount || 0), 0);
+}
+// ---------- Report data builders ----------
+
+function reportMembersDueData() {
+  const insts = reportInstallments();
+  const f = $("report-status") ? $("report-status").value : "ALL";
+  const q = ( $("report-search")?.value || "" ).toLowerCase().trim();
+  const allRecv = new Map(receivableRows(todayISO()).map(r => [r.m.mid, r.due]));
+  const curMonth = todayISO().slice(0, 7);
+  const rows = MEMBERS.map(m => {
+    if (q && !(m.name.toLowerCase().includes(q) || m.mid.toLowerCase().includes(q))) return null;
+    let totalPaid = 0, totalDue = 0, draft = 0, cur = 0;
+    const cells = insts.map(i => {
+      const paid = instPaidOf(m.mid, i);
+      const due = receivableDue(m, i, todayISO());
+      const d = instDraftOf(m.mid, i);
+      totalPaid += paid; totalDue += due; draft += d;
+      if (m.status === "Active" && i.due && i.due.slice(0, 7) === curMonth) cur += due;
+      return { i, paid, due, draft: d };
+    });
+    const recv = allRecv.get(m.mid) || 0;
+    let keep = true;
+    if (f === "DUE" && !totalDue) keep = false;
+    if (f === "DRAFT" && !draft) keep = false;
+    if (f === "FULL" && (totalDue || !totalPaid)) keep = false;
+    if (f === "CANCELLED" ? m.status === "Active" : m.status !== "Active") keep = false;
+    if (!keep) return null;
+    return { m, totalPaid, totalDue, draft, cur, recv, cells };
+  }).filter(Boolean);
+  return { insts, rows };
+}
+
+// Annual Summary due wording (Preview + PDF share it):
+//   one month  -> "November/26 Payment Due (2000/-)"
+//   >1 months  -> "October/26 Payment Due (2000/-), November/26 Payment Due (2000/-) — Total Due: 4000/-"
+//   no due     -> "" (callers show their existing no-due marker)
+function annualDueText(per) {
+  if (!per || !per.length) return "";
+  const parts = per.map(x => `${instLabel(x)} Payment Due (${x.outstanding}/-)`);
+  const total = per.reduce((s, x) => s + Number(x.outstanding || 0), 0);
+  return parts.join(", ") + (per.length > 1 ? ` — Total Due: ${total}/-` : "");
+}
+
+function reportAnnualSummaryData() {
+  const insts = reportInstallments();
+  const f = $("report-status") ? $("report-status").value : "ALL";
+  const q = ( $("report-search")?.value || "" ).toLowerCase().trim();
+  const recvRows = receivableRows(todayISO());
+  const allRecv = new Map(recvRows.map(r => [r.m.mid, r.due]));
+  const recvPer = new Map(recvRows.map(r => [r.m.mid, r.per]));
+  const rows = MEMBERS.map(m => {
+    if (q && !(m.name.toLowerCase().includes(q) || m.mid.toLowerCase().includes(q))) return null;
+    let paid = 0;
+    insts.forEach(i => { paid += instPaidOf(m.mid, i); });
+    const due = allRecv.get(m.mid) || 0;
+    if (f === "DUE" && !due) return null;
+    if (f === "ONLYPAID" && !paid) return null;
+    if (f === "CANCELLED" ? m.status === "Active" : m.status !== "Active") return null;
+    return { m, paid, due, dueText: annualDueText(recvPer.get(m.mid) || []) };
+  }).filter(Boolean);
+  return { rows };
+}
+
+function reportByInstallmentData() {
+  const raw = $("report-installment") ? $("report-installment").value : "";
+  const insts = reportInstallments();
+  const i = insts.find(x => `${x.fy}||${x.key}` === raw) || (insts[0] || null);
+  if (!i) return { inst: null, rows: [] };
+  const rows = MEMBERS.map(m => {
+    const ps = payments.filter(p => p.fy === i.fy && p.mid === m.mid && (p.inst === i.key || p.instId === i.id) && p.status === "Approved");
+    const cPaid = instPaidOf(m.mid, i);
+    const cDue = receivableDue(m, i, todayISO());
+    if (m.status !== "Active" && !cPaid) return null;
+    return { m, ps, paid: cPaid, due: cDue };
+  }).filter(Boolean);
+  return { inst: i, i, rows };
+}
+
+function reportIndividualData() {
+  const mid = $("report-member") ? $("report-member").value : "";
+  const m = member(mid);
+  if (!m) return { m: null, rows: [] };
+  const insts = reportInstallments();
+  const rows = insts.map(i => {
+    const paid = instPaidOf(mid, i);
+    const due = receivableDue(m, i, todayISO());
+    const draft = instDraftOf(mid, i);
+    const ps = payments.filter(p => p.fy === i.fy && p.mid === mid && (p.inst === i.key || p.instId === i.id)).sort((a, b) => a.date.localeCompare(b.date));
+    return { i, paid, due, draft, ps };
+  });
+  const totalPaid = rows.reduce((s, r) => s + r.paid, 0);
+  const totalDue = rows.reduce((s, r) => s + r.due, 0);
+  return { m, rows, totalPaid, totalDue };
+}
+
+function renderReportFilters() {
+  const wrap = $("report-filter-wrap");
+  const hint = $("report-hint");
+  const sel = $("report-select");
+  if (!wrap || !sel) return;
+  const report = REPORTS.find(r => r.id === sel.value);
+  if (!report) { wrap.innerHTML = ""; hint.textContent = ""; return; }
+  hint.textContent = report.desc;
+  // keep the person's current filter choices across live-sync / Financial Year re-renders
+  const keepF = {};
+  ["report-status", "report-search", "report-installment", "report-member"].forEach(id => { const el = $(id); if (el) keepF[id] = el.value; });
+  let html = "";
+  if (report.id === "members-due") {
+    html = `
+      <label class="lbl block text-xs text-slate-500 mb-1">Member filter</label>
+      <select id="report-status" class="w-full border rounded-lg px-3 py-2 text-sm bg-white" onchange="renderReportPreview()">
+        <option value="ALL">All members</option>
+        <option value="DUE">Only Due</option>
+        <option value="DRAFT">Only Draft</option>
+        <option value="FULL">Payment Full (No Due)</option>
+        <option value="CANCELLED">Cancelled Members</option>
+      </select>
+      <input id="report-search" type="text" placeholder="Search by Name or MID..." class="w-full border rounded-lg px-3 py-2 text-sm bg-white" oninput="renderReportPreview()">
+    `;
+  } else if (report.id === "annual-summary") {
+    html = `
+      <label class="lbl block text-xs text-slate-500 mb-1">Member filter</label>
+      <select id="report-status" class="w-full border rounded-lg px-3 py-2 text-sm bg-white" onchange="renderReportPreview()">
+        <option value="ALL">All members</option>
+        <option value="DUE">Only Due</option>
+        <option value="ONLYPAID">Only with Payments</option>
+        <option value="CANCELLED">Cancelled Members</option>
+      </select>
+      <input id="report-search" type="text" placeholder="Search by Name or MID..." class="w-full border rounded-lg px-3 py-2 text-sm bg-white" oninput="renderReportPreview()">
+    `;
+  } else if (report.id === "by-installment") {
+    const opts = reportInstallments().map(i => `<option value="${escH(i.fy)}||${escH(i.key)}">${escH(instLabel(i))} (${escH(i.fy)})</option>`).join("");
+    html = `
+      <label class="lbl block text-xs text-slate-500 mb-1">Installment</label>
+      <select id="report-installment" class="w-full border rounded-lg px-3 py-2 text-sm bg-white" onchange="renderReportPreview()">${opts}</select>
+    `;
+  } else if (report.id === "individual") {
+    const opts = MEMBERS.map(m => `<option value="${escH(m.mid)}">${escH(m.name)} (${escH(m.mid)})</option>`).join("");
+    html = `
+      <label class="lbl block text-xs text-slate-500 mb-1">Member</label>
+      <select id="report-member" class="w-full border rounded-lg px-3 py-2 text-sm bg-white" onchange="renderReportPreview()">${opts}</select>
+    `;
+  }
+  wrap.innerHTML = html;
+  Object.entries(keepF).forEach(([id, v]) => { const el = $(id); if (!el) return; if (el.tagName === "SELECT") { if ([...el.options].some(o => o.value === v)) el.value = v; } else el.value = v; });
+}
+function instDraftOf(mid, i) {
+  return payments.filter(p => p.fy === i.fy && p.mid === mid && (p.inst === i.key || p.instId === i.id) && p.status === "Draft")
+    .reduce((s, p) => s + Number(p.amount || 0), 0);
+}
+
+const escH = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function renderReportPreview() {
+  const prev = $("report-preview");
+  const sel = $("report-select");
+  if (!prev || !sel) return;
+  const report = REPORTS.find(r => r.id === sel.value);
+  if (!report) { prev.innerHTML = "<p class='p-4 text-slate-500'>Select a report.</p>"; return; }
+  const y = reportFy();
+  let html = `<div class="p-4"><div class="flex flex-wrap gap-4 items-start"><div><h3 class="font-bold text-slate-800">${escH(report.label)}</h3><p class="text-xs text-slate-500">Financial Year: <span class="font-semibold">${escH(y === "All" ? "All (all years)" : y)}</span></p></div></div>`;
+  if (report.id === "members-due") {
+    const { insts, rows } = reportMembersDueData();
+    if (!rows.length) { html += `<p class="p-4 text-slate-500">No members match the current filters.</p></div>`; prev.innerHTML = html; return; }
+    const rowsHtml = rows.map(r => {
+      const cells = r.cells.map(c => {
+        let chip;
+        if (c.paid >= c.i.amount) chip = `<span class="chip bg-emerald-100 text-emerald-700 text-xs">✓ ${fmt(c.paid)}</span>`;
+        else if (c.due > 0) chip = `<span class="chip bg-rose-100 text-rose-700 text-xs">Due ${fmt(c.due)}</span>`;
+        else if (r.m.status !== "Active" && !c.paid) chip = `<span class="text-slate-300 text-xs">—</span>`;
+        else chip = c.paid ? `<span class="chip bg-sky-100 text-sky-700 text-xs">${fmt(c.paid)}/${fmt(c.i.amount)}</span>` : `<span class="text-slate-400 text-xs">${fmt(Math.max(0, Number(c.i.amount || 0) - c.paid))}</span>`;
+        if (c.draft > 0) chip += ` <span class="chip bg-amber-100 text-amber-700 text-xs">Draft ${fmt(c.draft)}</span>`;
+        return `<td class="p-2">${chip}</td>`;
+      }).join("");
+      return `<tr class="border-b hover:bg-slate-50"><td class="p-2 font-mono font-semibold">${escH(r.m.mid)}</td><td class="p-2 font-semibold">${escH(r.m.name)}${r.m.status === "Withdrawn" ? ' <span class="chip bg-slate-200 text-slate-600 text-xs">Withdrawn</span>' : ""}</td><td class="p-2 font-bold">${fmt(r.totalPaid)}</td><td class="p-2 ${r.cur ? "text-amber-600" : ""}">${fmt(r.cur)}</td><td class="p-2 font-bold ${r.totalDue ? "text-rose-600" : "text-emerald-600"}">${fmt(r.totalDue)}</td><td class="p-2 font-bold">${fmt(r.recv)}</td>${cells}<td class="p-2"></td></tr>`;
+    }).join("");
+    const thead = `<thead class="bg-slate-100 sticky top-0"><tr><th class="p-3 text-left text-xs font-semibold">MID</th><th class="p-3 text-left text-xs font-semibold">Name</th><th class="p-3 text-left text-xs font-semibold">Total Paid</th><th class="p-3 text-left text-xs font-semibold">Cur. Month Due</th><th class="p-3 text-left text-xs font-semibold">Total Due</th><th class="p-3 text-left text-xs font-semibold">Receivable (All Years)</th>${insts.map(i => `<th class="p-3 text-left text-xs font-semibold">${escH(instLabel(i))}</th>`).join("")}<th class="p-3 text-left text-xs font-semibold"></th></tr></thead>`;
+    html += `<div class="overflow-x-auto mt-3"><table class="w-full text-left border border-slate-200">${thead}<tbody class="text-sm">${rowsHtml}</tbody></table></div>`;
+    const totPaid = rows.reduce((s, r) => s + r.totalPaid, 0), totDue = rows.reduce((s, r) => s + r.totalDue, 0), totRecv = rows.reduce((s, r) => s + r.recv, 0);
+    html += `<div class="mt-3 p-3 bg-slate-50 border border-slate-200 rounded-lg"><p class="text-xs text-slate-600"><b>Totals:</b> Paid ${fmt(totPaid)} &nbsp;|&nbsp; Due ${fmt(totDue)} &nbsp;|&nbsp; Receivable ${fmt(totRecv)}</p></div>`;
+  } else if (report.id === "annual-summary") {
+    const { rows } = reportAnnualSummaryData();
+    if (!rows.length) { html += `<p class="p-4 text-slate-500">No members match the current filters.</p></div>`; prev.innerHTML = html; return; }
+    const rowsHtml = rows.map(r => `<tr class="border-b hover:bg-slate-50"><td class="p-2 font-mono font-semibold">${escH(r.m.mid)}</td><td class="p-2 font-semibold">${escH(r.m.name)}</td><td class="p-2 font-bold">${fmt(r.paid)}/-</td><td class="p-2">${r.due ? escH(r.dueText) : "—"}</td></tr>`).join("");
+    const thead = `<thead class="bg-slate-100 sticky top-0"><tr><th class="p-3 text-left text-xs font-semibold">MID</th><th class="p-3 text-left text-xs font-semibold">Name</th><th class="p-3 text-left text-xs font-semibold">Amount Paid (Taka)</th><th class="p-3 text-left text-xs font-semibold">Due</th></tr></thead>`;
+    html += `<div class="overflow-x-auto mt-3"><table class="w-full text-left border border-slate-200">${thead}<tbody class="text-sm">${rowsHtml}</tbody></table></div>`;
+    const tot = rows.reduce((s, r) => s + r.paid, 0);
+    html += `<div class="mt-3 p-3 bg-slate-50 border border-slate-200 rounded-lg"><p class="text-xs text-slate-600"><b>Total Paid:</b> ${fmt(tot)}/- across ${rows.length} member(s).</p></div>`;
+  } else if (report.id === "by-installment") {
+    const { inst, i, rows } = reportByInstallmentData();
+    if (!inst) { html += `<p class="p-4 text-slate-500">No installment available for the selected year.</p></div>`; prev.innerHTML = html; return; }
+    html += `<p class="text-xs text-slate-500 mb-2">Installment: <b>${escH(instLabel(i))}</b> (due ${escH(i.due)}, amount ${fmt(i.amount)})</p>`;
+    const rowsHtml = rows.map(r => `<tr class="border-b hover:bg-slate-50"><td class="p-2 font-mono text-xs">${String(r.m.sl).padStart(2, "0")}</td><td class="p-2 font-mono text-xs">${escH(r.m.mid)}</td><td class="p-2 font-semibold text-xs">${escH(r.m.name)}</td><td class="p-2 text-xs">${escH(r.ps.map(p => p.method).join(", ")) || "—"}</td><td class="p-2 text-xs">${escH(r.ps.map(p => p.date).join(", ")) || "—"}</td><td class="p-2 font-bold text-xs">${fmt(r.paid)}/-</td><td class="p-2 text-xs ${r.due > 0 ? "text-rose-600 font-bold" : ""}">${r.due > 0 ? fmt(r.due) + "/-" : "—"}</td></tr>`).join("");
+    const thead = `<thead class="bg-slate-100 sticky top-0"><tr><th class="p-3 text-left text-xs font-semibold">SL</th><th class="p-3 text-left text-xs font-semibold">MID</th><th class="p-3 text-left text-xs font-semibold">Name</th><th class="p-3 text-left text-xs font-semibold">Method</th><th class="p-3 text-left text-xs font-semibold">Date</th><th class="p-3 text-left text-xs font-semibold">Paid</th><th class="p-3 text-left text-xs font-semibold">Due</th></tr></thead>`;
+    html += `<div class="overflow-x-auto mt-3"><table class="w-full text-left border border-slate-200">${thead}<tbody class="text-sm">${rowsHtml}</tbody></table></div>`;
+  } else if (report.id === "individual") {
+    const { m, rows, totalPaid, totalDue } = reportIndividualData();
+    if (!m) { html += `<p class="p-4 text-slate-500">Select a member.</p></div>`; prev.innerHTML = html; return; }
+    html += `<p class="text-xs text-slate-500 mb-2"><b>Name:</b> ${escH(m.name)} &nbsp;|&nbsp; <b>MID:</b> ${escH(m.mid)} &nbsp;|&nbsp; <b>A/C:</b> ${escH(m.accountNo)} &nbsp;|&nbsp; <b>Status:</b> ${escH(m.status)}</p>`;
+    const rowsHtml = rows.map(r => {
+      const ps = r.ps.map(p => `${escH(p.date)} ${escH(p.method)}${p.status !== "Approved" ? " [" + escH(p.status) + "]" : ""}`).join("; ") || "—";
+      return `<tr class="border-b hover:bg-slate-50"><td class="p-2 text-xs">${escH(instLabel(r.i))}</td><td class="p-2 text-xs">${escH(r.i.due)}</td><td class="p-2 font-semibold text-xs">${fmt(r.i.amount)}/-</td><td class="p-2 ${r.paid > 0 ? "text-emerald-700" : ""} text-xs">${fmt(r.paid)}/-</td><td class="p-2 ${r.due > 0 ? "text-rose-600" : ""} text-xs">${r.due > 0 ? fmt(r.due) + "/-" : "-"}</td><td class="p-2 text-xs">${r.paid >= r.i.amount ? "Paid" : r.due ? "Due" : "Upcoming"}${r.draft ? " (Draft " + fmt(r.draft) + ")" : ""}</td><td class="p-2 text-xs">${ps}</td></tr>`;
+    }).join("");
+    const thead = `<thead class="bg-slate-100 sticky top-0"><tr><th class="p-3 text-left text-xs font-semibold">Installment</th><th class="p-3 text-left text-xs font-semibold">Due Date</th><th class="p-3 text-left text-xs font-semibold">Amount</th><th class="p-3 text-left text-xs font-semibold">Paid</th><th class="p-3 text-left text-xs font-semibold">Due</th><th class="p-3 text-left text-xs font-semibold">Status</th><th class="p-3 text-left text-xs font-semibold">Payment Details</th></tr></thead>`;
+    html += `<div class="overflow-x-auto mt-3"><table class="w-full text-left border border-slate-200">${thead}<tbody class="text-sm">${rowsHtml}</tbody></table></div>`;
+    html += `<div class="mt-3 p-3 bg-slate-50 border border-slate-200 rounded-lg"><p class="text-xs text-slate-600"><b>Total Paid:</b> ${fmt(totalPaid)}/- &nbsp;|&nbsp; <b>Total Due:</b> ${fmt(totalDue)}/-</p></div>`;
+  }
+  html += `</div>`;
+  prev.innerHTML = html;
+}
+
+function renderReports() {
+  const sel = $("report-select");
+  if (!sel) return;
+  const keep = sel.value;
+  sel.innerHTML = REPORTS.map(r => `<option value="${r.id}">${escH(r.label)}</option>`).join("");
+  if (REPORTS.some(r => r.id === keep)) sel.value = keep;
+  renderReportFyOptions();
+  renderReportFilters();
+  renderReportPreview();
+}
+
+function downloadReportPDF() {
+  const sel = $("report-select");
+  if (!sel) return;
+  const report = REPORTS.find(r => r.id === sel.value);
+  if (!report) return toast("Select a report.");
+  const PDFCtor = window.jspdf && window.jspdf.jsPDF;
+  if (!PDFCtor) return toast("PDF library not loaded.");
+  const fy = reportFy();
+  try {
+    const doc = new PDFCtor({ orientation: "portrait" });
+    const y = pdfHead(doc, `PGCS-21 — ${report.label} (${fy === "All" ? "All Years" : fy})`);
+    if (report.id === "members-due") {
+      const { insts, rows } = reportMembersDueData();
+      if (!rows.length) return toast("No data to export.");
+      // SUMMARY report: one row per member with totals only (no per-installment detail columns)
+      const head = [["MID", "Name", "Total Paid", "Current Month Due", "Total Due", "Receivable (All Years)"]];
+      const body = rows.map(r => [r.m.mid, r.m.name, r.totalPaid + "/-", r.cur + "/-", r.totalDue + "/-", r.recv + "/-"]);
+      body.push(["", "Total", rows.reduce((s, r) => s + r.totalPaid, 0) + "/-", rows.reduce((s, r) => s + r.cur, 0) + "/-", rows.reduce((s, r) => s + r.totalDue, 0) + "/-", rows.reduce((s, r) => s + r.recv, 0) + "/-"]);
+      safeTable(doc, { ...tblStyle, startY: y, head, body, styles: { ...tblStyle.styles, fontSize: 8.5 }, columnStyles: { 1: { halign: "left" } } });
+    } else if (report.id === "annual-summary") {
+      const { rows } = reportAnnualSummaryData();
+      if (!rows.length) return toast("No data to export.");
+      const head = [["SL NO.", "MID", "Name", "Amount Paid (Taka)", "Comment"]];
+      const body = rows.map(r => [String(r.m.sl).padStart(2, "0"), r.m.mid, r.m.name, r.paid + "/-", (r.due ? r.dueText : "No due")]);
+      safeTable(doc, { ...tblStyle, startY: y, head, body, styles: { ...tblStyle.styles, fontSize: 8 }, columnStyles: { 2: { halign: "left" }, 4: { cellWidth: 70, halign: "left" } } });
+    } else if (report.id === "by-installment") {
+      const { inst, i, rows } = reportByInstallmentData();
+      if (!inst || !rows.length) return toast("No data to export.");
+      const head = [["SL NO.", "MID", "Name", "Method", "Date", "Paid", "Due"]];
+      const body = rows.map(r => [String(r.m.sl).padStart(2, "0"), r.m.mid, r.m.name, r.ps.map(p => p.method).join(", ") || "—", r.ps.map(p => p.date).join(", ") || "—", r.paid + "/-", r.due ? r.due + "/-" : "—"]);
+      safeTable(doc, { ...tblStyle, startY: y, head, body, styles: { ...tblStyle.styles, fontSize: 8 }, columnStyles: { 2: { halign: "left" } } });
+    } else if (report.id === "individual") {
+      const { m, rows, totalPaid, totalDue } = reportIndividualData();
+      if (!m || !rows.length) return toast("No data to export.");
+      doc.setFontSize(9);
+      doc.text(`Name: ${m.name}   |   MID: ${m.mid}   |   A/C: ${m.accountNo}   |   Status: ${m.status}`, 14, y - 6);
+      const head = [["Installment", "Due Date", "Amount", "Paid", "Due", "Status", "Payment Details"]];
+      const body = rows.map(r => [instLabel(r.i), r.i.due, r.i.amount + "/-", r.paid + "/-", r.due ? r.due + "/-" : "-", (r.paid >= r.i.amount ? "Paid" : r.due ? "Due" : "Upcoming") + (r.draft ? ` (Draft ${r.draft})` : ""), r.ps.map(p => `${p.date} ${p.method}${p.status !== "Approved" ? " [" + p.status + "]" : ""}`).join("; ") || "—"]);
+      safeTable(doc, { ...tblStyle, startY: y, styles: { ...tblStyle.styles, fontSize: 7.5 }, head, body, columnStyles: { 0: { cellWidth: 30 }, 6: { cellWidth: 55 } } });
+      doc.text(`Total Paid: ${totalPaid}/-   |   Total Due: ${totalDue}/-`, 14, (doc.lastAutoTable.finalY || y) + 8);
+    }
+    signBlock(doc);
+    doc.save(`PGCS_${report.label.replace(/\s+/g, "_")}_${fy === "All" ? "AllYears" : fy}.pdf`);
+    toast(`${report.label} PDF downloaded`);
+  } catch (e) {
+    console.error(e);
+    toast("PDF export failed: " + (e.message || e));
+  }
+}
+
+const jsPDF = window.jspdf && window.jspdf.jsPDF;   // may be undefined if the CDN script is blocked; PDF handlers guard for this
 
 // ---------- Navigation ----------
 function adminNavigate(target, button) {
@@ -1107,6 +1413,7 @@ function showPage(id) {
     adminNavigate(active?.dataset.adminTarget || "admin-entry-section", active || document.querySelector("#admin-subnav .admin-subnav-btn"));
   }
   if (id === "financial" && typeof renderFinance === "function") renderFinance();
+  if (id === "reports" && typeof renderReports === "function") renderReports();
   if (id === "member-detail") {
     renderMemberDetail();
     const role = currentRole();
@@ -1432,11 +1739,17 @@ function startApp() {
   refreshYearsFromModel();
   $("fy-select").innerHTML = Object.keys(YEARS).reverse().map(y => `<option>${y}</option>`).join("");
   const opts = () => insts().map(i => `<option>${i.key}</option>`).join("");
-  $("fy-select").onchange = () => { renderEntryOptions(); $("report-month-select").innerHTML = opts(); syncAmount(); refreshAll(); };
+  $("fy-select").onchange = () => { renderEntryOptions(); const rms = $("report-month-select"); if (rms) rms.innerHTML = opts(); syncAmount(); refreshAll(); };
   $("entry-member").innerHTML = (isAdmin() ? MEMBERS.filter(m => m.status === "Active") : [member(session.mid)]).map(m => `<option value="${m.mid}">${m.name} (${m.mid})</option>`).join("");
   $("entry-member").disabled = !isAdmin(); $("entry-member").onchange = fillAccount;
   $("entry-account").onchange = handleAccountChange;
-  $("report-member-select").innerHTML = MEMBERS.map(m => `<option value="${m.mid}">${m.name} (${m.mid})</option>`).join("");
+  const rmsel = $("report-member-select");
+  if (rmsel) rmsel.innerHTML = MEMBERS.map(m => `<option value="${m.mid}">${m.name} (${m.mid})</option>`).join("");
+  // Unified Reports page: populate selector, Financial Year filter and report-specific filters (preview renders on showPage)
+  if (typeof renderReportFyOptions === "function") renderReportFyOptions();
+  const rsel = $("report-select");
+  if (rsel && typeof REPORTS !== "undefined") rsel.innerHTML = REPORTS.map(r => `<option value="${r.id}">${escH(r.label)}</option>`).join("");
+  if (typeof renderReportFilters === "function") renderReportFilters();
   $("entry-note").textContent = isAdmin() ? "As Super Admin, you can enter for any member; it stays Draft until approved." : "You can only add your own payment. It will appear in the final database once Admin approves.";
   $("fy-select").onchange();
   fillAccount();
@@ -1453,11 +1766,15 @@ function remoteRefresh(what) {
   const entryOpen = !$("page-entry").classList.contains("hidden");
   const checked = [...document.querySelectorAll(".installment-checkbox:checked:not(:disabled)")].map(x => x.value);
   if (what === "members") {
-    const keepM = $("entry-member").value, keepR = $("report-member-select").value;
+    const keepM = $("entry-member").value, keepR = $("report-member-select") ? $("report-member-select").value : null;
     $("entry-member").innerHTML = (isAdmin() ? MEMBERS.filter(m => m.status === "Active") : [member(session.mid)]).map(m => `<option value="${m.mid}">${m.name} (${m.mid})</option>`).join("");
     if ([...$("entry-member").options].some(o => o.value === keepM)) $("entry-member").value = keepM;
-    $("report-member-select").innerHTML = MEMBERS.map(m => `<option value="${m.mid}">${m.name} (${m.mid})</option>`).join("");
-    if ([...$("report-member-select").options].some(o => o.value === keepR)) $("report-member-select").value = keepR;
+    const rm = $("report-member-select");
+    if (rm) {
+      rm.innerHTML = MEMBERS.map(m => `<option value="${m.mid}">${m.name} (${m.mid})</option>`).join("");
+      if ([...rm.options].some(o => o.value === keepR)) rm.value = keepR;
+    }
+    if ($("page-reports") && !$("page-reports").classList.contains("hidden") && typeof renderReports === "function") renderReports();
     $("who").textContent = `${ACCESS_ROLES[currentRole()]} — ${me.name} (${session.mid})`;
     syncEntryMemberData();
   }
