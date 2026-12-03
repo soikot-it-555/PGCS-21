@@ -684,22 +684,84 @@ $("paymentForm").addEventListener("submit", e => {
 });
 
 // ---------- Approvals ----------
+// Pending Approvals = responsive cards. Approve (comment optional) / Reject and Delete (comment required).
+// Every action goes through a Warning confirmation (action + comment + impact) before anything is changed.
+const APV = {
+  Approved: { label: "Approve", title: "Approve Payment", btn: "bg-emerald-600", required: false, warn: "The payment becomes <b>Approved</b>: it is added to the member's Paid amount, the Receivable, the Dashboard and the Financial Statement. An Approved payment can no longer be edited (it can only be Voided by Admin (IT))." },
+  Rejected: { label: "Reject", title: "Reject Payment", btn: "bg-amber-600", required: true, warn: "The payment status changes from Draft to <b>Rejected</b>. It will not count towards the member's Paid amount and leaves this list." },
+  Deleted:  { label: "Delete", title: "Delete Payment", btn: "bg-rose-600", required: true, warn: "The payment is <b>deleted</b> and removed from this list. For audit safety the record is kept as <b>Voided</b> (with your comment, your MID and the date) and cannot be restored or edited. It never counts towards any total." }
+};
+let apvState = null;
+const apvSubmitter = p => { const mid = p.submittedBy || p.mid; return (member(mid)?.name || mid || "—") + (member(mid) ? ` (${mid})` : ""); };
+const apvSubmitted = p => { const t = Number(p.id); return t > 1e12 && t < 4e12 ? new Date(t).toLocaleString("en-GB", { hour12: false }) : ""; };
+const apvLabel = p => (typeof payInstLabel === "function" ? payInstLabel(p) : p.inst) || "";
 function renderApprovals() {
   if (!isApprover()) return;
-  const adminIT = isAdmin();
+  const adminIT = isAdmin(), E = typeof esc === "function" ? esc : String;
   $("approvals-title").textContent = adminIT ? "Pending Approvals" : "Draft Approval";
   const rows = payments.filter(p => p.status === "Draft");
-  $("approvals-table").innerHTML = `<tr class="bg-slate-100"><th class="p-3">FY</th><th>Member</th><th>Installment</th><th>Date</th><th>Amount</th><th>Method</th><th>Status</th><th></th></tr>` +
-    (rows.map(p => `<tr class="border-b"><td class="p-3">${p.fy}</td><td>${member(p.mid)?.name || p.mid}</td><td>${p.inst}</td><td>${p.date}</td><td>${fmt(p.amount)}</td><td>${p.method}</td><td>${statusChip(p.status)}</td>
-      <td class="space-x-2"><button onclick="setStatus(${p.id},'Approved')" class="text-emerald-700 font-semibold">Approve</button><button onclick="setStatus(${p.id},'Rejected')" class="text-amber-700">Reject</button>${adminIT ? `<button onclick="voidPayment(${p.id})" class="text-rose-600">Delete</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="8" class="p-4 text-center text-slate-500">Nothing here</td></tr>`);
-  const n = payments.filter(p => p.status === "Draft").length;
-  $("nav-approvals-label").textContent = `Approvals (${n})`;
+  const del = p => adminIT
+    ? `<button type="button" onclick="approvalAction(${p.id},'Deleted')" class="apv-btn bg-rose-600 text-white">Delete</button>`
+    : `<button type="button" disabled title="Only Admin (IT) can delete" class="apv-btn bg-slate-200 text-slate-400 cursor-not-allowed">Delete</button>`;
+  $("approvals-cards").innerHTML = rows.map(p => `<article class="apv-card" data-pay-id="${p.id}">
+      <div class="flex justify-between items-start gap-2 mb-2"><div><p class="text-xs text-slate-500">Payment ID</p><h3 class="font-bold text-base">#${E(p.id)} · ${E(apvLabel(p))}</h3></div>${statusChip(p.status)}</div>
+      <dl class="apv-dl">
+        <div><dt>Submitted by</dt><dd>${E(apvSubmitter(p))}</dd></div>
+        <div><dt>Member</dt><dd>${E(member(p.mid)?.name || p.mid)}</dd></div>
+        <div><dt>Date / Time</dt><dd>${E(p.date || "")}${apvSubmitted(p) ? `<br><span class="text-xs text-slate-500">${E(apvSubmitted(p))}</span>` : ""}</dd></div>
+        <div><dt>Amount</dt><dd class="font-bold">${fmt(p.amount)}</dd></div>
+        <div><dt>Financial Year</dt><dd>${E(p.fy)}</dd></div>
+        <div><dt>Method</dt><dd>${E(p.method || "—")}</dd></div>
+        ${p.comment ? `<div class="col-span-2"><dt>Comment</dt><dd>${E(p.comment)}</dd></div>` : ""}
+      </dl>
+      <div class="flex flex-wrap gap-2 mt-3"><button type="button" onclick="approvalAction(${p.id},'Approved')" class="apv-btn bg-emerald-600 text-white">Approve</button><button type="button" onclick="approvalAction(${p.id},'Rejected')" class="apv-btn bg-amber-600 text-white">Reject</button>${del(p)}</div>
+    </article>`).join("") || `<p class="apv-empty">Nothing here</p>`;
+  $("nav-approvals-label").textContent = `Approvals (${rows.length})`;
 }
-function setStatus(id, s) {
-  if (!isApprover() || !["Approved", "Rejected"].includes(s)) return;
-  const payment = payments.find(p => p.id === id && p.status === "Draft");
-  if (!payment) return toast("Only Draft payments can be approved or cancelled");
-  payment.status = s; save(); refreshAll(); toast(s);
+// Opens the comment dialog. (setStatus keeps its name: Payment Management buttons in admin-ext.js call it too.)
+function approvalAction(id, action) {
+  const cfg = APV[action]; if (!cfg || !isApprover()) return;
+  if (action === "Deleted" && !isAdmin()) return toast("Only Admin (IT) can delete a payment");
+  const p = payments.find(x => String(x.id) === String(id) && x.status === "Draft");
+  if (!p) return toast("Only Draft payments can be approved, rejected or deleted");
+  apvState = { id: p.id, action };
+  const E = typeof esc === "function" ? esc : String;
+  $("apv-title").textContent = cfg.title;
+  $("apv-details").innerHTML = [["Payment ID", p.id], ["Member", `${member(p.mid)?.name || ""} (${p.mid})`], ["Installment", apvLabel(p)], ["Date", p.date], ["Amount", fmt(p.amount)], ["Submitted by", apvSubmitter(p)], ["Status", p.status]]
+    .map(([k, v]) => `<div class="flex justify-between gap-3 border-b py-1"><span class="text-slate-500">${k}</span><span class="font-semibold text-right">${E(v)}</span></div>`).join("");
+  $("apv-lbl").textContent = cfg.required ? "Comment * (required)" : "Comment (optional)";
+  $("apv-comment").value = ""; $("apv-err").classList.add("hidden");
+  $("apv-step-comment").classList.remove("hidden"); $("apv-step-warn").classList.add("hidden");
+  $("approval-modal").classList.remove("hidden"); $("apv-comment").focus();
+}
+function setStatus(id, s) { if (["Approved", "Rejected"].includes(s)) approvalAction(id, s); }
+function closeApproval() { apvState = null; $("approval-modal").classList.add("hidden"); }
+function approvalNext() {
+  if (!apvState) return;
+  const cfg = APV[apvState.action], c = $("apv-comment").value.trim();
+  if (cfg.required && !c) { $("apv-err").textContent = `A comment is required to ${cfg.label.toLowerCase()} this payment.`; $("apv-err").classList.remove("hidden"); $("apv-comment").focus(); return; }
+  const E = typeof esc === "function" ? esc : String, danger = apvState.action !== "Approved";
+  $("apv-warn").className = "rounded-lg border p-3 text-sm " + (danger ? "bg-rose-50 border-rose-300 text-rose-900" : "bg-amber-50 border-amber-300 text-amber-900");
+  $("apv-warn").innerHTML = `<p class="font-bold mb-1">⚠️ Warning — please confirm</p><p><b>Action:</b> ${cfg.label} (Payment #${E(apvState.id)})</p><p><b>Comment:</b> ${c ? E(c) : "<i>(none)</i>"}</p><p class="mt-2">${cfg.warn}</p>`;
+  $("apv-confirm").className = `${cfg.btn} text-white px-4 py-2 rounded-lg text-sm font-semibold`; $("apv-confirm").textContent = `Confirm ${cfg.label}`;
+  $("apv-step-comment").classList.add("hidden"); $("apv-step-warn").classList.remove("hidden");
+}
+function approvalBack() { $("apv-step-warn").classList.add("hidden"); $("apv-step-comment").classList.remove("hidden"); $("apv-comment").focus(); }
+function confirmApproval() {
+  if (!apvState) return;
+  const { id, action } = apvState, cfg = APV[action], c = $("apv-comment").value.trim();
+  const p = payments.find(x => x.id === id && x.status === "Draft");
+  if (!isApprover() || !p || (cfg.required && !c) || (action === "Deleted" && !isAdmin())) { closeApproval(); return toast("Action could not be completed"); }
+  const now = new Date().toISOString();
+  if (action === "Approved") { p.status = "Approved"; p.approvedBy = session.mid; p.approvedAt = now; if (c) p.approveComment = c; }
+  else if (action === "Rejected") { p.status = "Rejected"; p.rejectedBy = session.mid; p.rejectedAt = now; p.rejectReason = c; }
+  else {
+    p.previousStatus = "Draft"; p.status = "Voided"; p.voidedAt = now; p.voidedBy = session.mid; p.voidReason = c;
+    paymentAudit.push({ id: `pa-${p.id}-${Date.now()}`, paymentId: p.id, deletedBy: session.mid, deletionDate: now, reason: c, previousStatus: "Draft", mid: p.mid, installment: apvLabel(p), amount: p.amount });
+    savePaymentAudit();
+  }
+  save(); closeApproval(); refreshAll();
+  toast(action === "Approved" ? "Approved" : action === "Rejected" ? "Rejected" : `Payment #${p.id} deleted (kept as Voided)`);
 }
 function voidPayment(id) {
   if (!isAdmin()) return toast("Only Admin (IT) can void an Approved Payment");

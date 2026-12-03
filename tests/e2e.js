@@ -158,6 +158,35 @@ const ok = (name, cond, extra = "") => { results.push([cond ? "PASS" : "FAIL", n
     ok("Device B receives the voided payment automatically", true);
     ok("Admin cannot be bypassed: member session cannot void", await B.evaluate(() => { const p = payments.find(x => x.status === "Approved"); voidPayment(p.id); return payments.find(x => x.id === p.id).status === "Approved"; }));
 
+    // ---- Pending Approvals: cards, comment rules, warning confirmation
+    await ev("(()=>{for(const [i,id] of [[0,880001],[1,880002],[2,880003]]) payments.push({id,fy:'2026-27',mid:'PGCS-2101',inst:'Sept-26',method:'Cash Payment',date:'2026-11-02',amount:1500+i,status:'Draft',submittedBy:'PGCS-2101'});save();refreshAll();})()");
+    await A.click("#nav-approvals"); await A.waitForTimeout(150);
+    const card = id => A.locator(`#approvals-cards .apv-card[data-pay-id="${id}"]`), st = id => ev(`payments.find(p=>p.id===${id}).status`);
+    ok("Pending Approvals renders cards (no table)", await card(880001).count() === 1 && await A.locator("#approvals-table").count() === 0);
+    ok("Card shows ID, submitter, date, amount and status", await card(880001).evaluate(e => ["880001", "PGCS-2101", "2026-11-02", "1,500", "Draft"].every(k => e.textContent.includes(k))));
+    ok("Card has Approve, Reject and Delete buttons", await card(880001).locator("button").allInnerTexts().then(a => ["Approve", "Reject", "Delete"].every(k => a.includes(k))));
+    await card(880001).locator("button:has-text('Reject')").click();
+    await A.click("#apv-next"); await A.waitForTimeout(80);
+    ok("Reject with empty comment is blocked", !(await A.locator("#apv-err").evaluate(e => e.classList.contains("hidden"))) && await st(880001) === "Draft");
+    await A.fill("#apv-comment", "   "); await A.click("#apv-next");
+    ok("Reject with whitespace-only comment is blocked", await A.locator("#apv-step-warn").evaluate(e => e.classList.contains("hidden")));
+    await A.fill("#apv-comment", "Wrong amount"); await A.click("#apv-next");
+    ok("Warning shows action and comment; nothing changed yet", await A.locator("#apv-warn").evaluate(e => e.textContent.includes("Reject") && e.textContent.includes("Wrong amount") && e.textContent.includes("Warning")) && await st(880001) === "Draft");
+    await A.click("#apv-step-warn button:has-text('Cancel')");
+    ok("Cancel leaves the payment untouched", await st(880001) === "Draft");
+    await card(880001).locator("button:has-text('Reject')").click(); await A.fill("#apv-comment", "Wrong amount"); await A.click("#apv-next"); await A.click("#apv-confirm"); await A.waitForTimeout(150);
+    ok("Confirmed Reject stores status + reason + by", await ev("(()=>{const p=payments.find(x=>x.id===880001);return p.status==='Rejected'&&p.rejectReason==='Wrong amount'&&p.rejectedBy==='PGCS-2105'&&!!p.rejectedAt})()") && await card(880001).count() === 0);
+    await card(880002).locator("button:has-text('Delete')").click(); await A.click("#apv-next");
+    ok("Delete with empty comment is blocked", await st(880002) === "Draft" && await A.locator("#apv-step-warn").evaluate(e => e.classList.contains("hidden")));
+    await A.fill("#apv-comment", "Duplicate entry"); await A.click("#apv-next");
+    ok("Delete warning mentions permanent removal and the comment", await A.locator("#apv-warn").evaluate(e => /deleted/i.test(e.textContent) && e.textContent.includes("Duplicate entry")));
+    await A.click("#apv-confirm"); await A.waitForTimeout(150);
+    ok("Confirmed Delete = Voided record with reason + audit entry", await ev("(()=>{const p=payments.find(x=>x.id===880002);return p.status==='Voided'&&p.voidReason==='Duplicate entry'&&p.previousStatus==='Draft'&&paymentAudit.some(a=>a.paymentId===880002&&a.reason==='Duplicate entry')})()"));
+    await card(880003).locator("button:has-text('Approve')").click(); await A.click("#apv-next");
+    ok("Approve works with an empty comment, still shows the Warning step", await A.locator("#apv-warn").evaluate(e => e.textContent.includes("Approve")) && await st(880003) === "Draft");
+    await A.click("#apv-confirm"); await A.waitForTimeout(150);
+    ok("Confirmed Approve sets Approved", await st(880003) === "Approved");
+
     // ---- responsive design: mobile navigation is a left drawer opened by the hamburger button; nothing overflows sideways
     const M = await device("M-mobile", "PGCS-2114", { width: 390, height: 844 });
     await M.evaluate(() => { document.body.style.minHeight = "3000px"; window.scrollTo(0, 700); });

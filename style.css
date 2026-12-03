@@ -360,3 +360,14 @@ canvas { max-width: 100%; }
 /* ---------- section entrance ---------- */
 .page-section:not(.hidden) { animation: pageIn .32s cubic-bezier(.2, .7, .2, 1); }
 @keyframes pageIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* ---------- Pending Approvals cards ---------- */
+.approval-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
+@media (min-width: 640px) { .approval-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 1100px) { .approval-grid { grid-template-columns: repeat(3, 1fr); } }
+.apv-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+.apv-dl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; font-size: 13px; }
+.apv-dl dt { font-size: 11px; color: #64748b; }
+.apv-dl dd { margin: 0; word-break: break-word; }
+.apv-btn { padding: 6px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; }
+.apv-empty { grid-column: 1 / -1; background: #fff; border: 1px dashed #cbd5e1; border-radius: 12px; padding: 24px; text-align: center; color: #64748b; font-size: 14px; }
