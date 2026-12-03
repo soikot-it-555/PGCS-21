@@ -46,7 +46,7 @@ const KEY = "pgcs_payments_v3", PWKEY = "pgcs_passwords_v1";
 let payments = JSON.parse(localStorage.getItem(KEY)) || INITIAL_PAYMENTS.map(p => ({ ...p }));
 let pw = JSON.parse(localStorage.getItem(PWKEY)) || {};
 let session = JSON.parse(sessionStorage.getItem("pgcs_session") || "null");
-let chart = null, lastSelectedAccount = "", personalEditMode = false, detailMid = null;   // detailMid: member shown in Members' Detail (Super Admin can pick anyone)
+let chart = null, lastSelectedAccount = "", personalEditMode = false, detailMid = null, entrySnap = null;   // detailMid: member shown in Members' Detail (Super Admin can pick anyone)
 const save = () => localStorage.setItem(KEY, JSON.stringify(payments));
 const $ = id => document.getElementById(String(id).replace(/^#/, ""));
 const fy = () => $("fy-select").value;
@@ -566,7 +566,7 @@ function renderEntryOptions() {
   $("entry-method").innerHTML = S.methods.map(x => `<option>${x}</option>`).join("");
   renderInstallmentCheckboxes();
   renderAccountOptions();
-  $("entry-bank").value = S.bank; syncAmount();
+  const em = member($("entry-member")?.value); $("entry-bank").value = (em && em.bank) || S.bank; syncAmount();   // member's own Bank, else the common one
 }
 function renderInstallmentCheckboxes() {
   const container = $("installment-checkboxes");
@@ -616,10 +616,24 @@ function fillAccount() {
   if (m) {
     if (m.accountNo && !accountNumbers().includes(m.accountNo)) renderAccountOptions(m.accountNo);
     $("entry-account").value = m.accountNo || "";
+    $("entry-bank").value = m.bank || S.bank;
+    entrySnap = { mid: m.mid, account: m.accountNo || "", bank: m.bank || "" };
   }
   // Re-render installment checkboxes when the member changes
   renderInstallmentCheckboxes();
   syncAmount();
+}
+// When the selected member's Account No / Bank is changed (Members' Detail, Settings, or another device), the open
+// Payment Entry form follows it. A value the user picked by hand is kept unless the member's stored value changed.
+function syncEntryMemberData() {
+  const sel = $("entry-member"), m = sel && member(sel.value);
+  if (!m) return;
+  if (!entrySnap || entrySnap.mid !== m.mid) return fillAccount();
+  const acc = m.accountNo || "", bk = m.bank || "";
+  if (acc !== entrySnap.account) { renderAccountOptions(acc); $("entry-account").value = acc; lastSelectedAccount = $("entry-account").value; }
+  else renderAccountOptions($("entry-account").value);                     // keeps the list of account numbers current
+  if (bk !== entrySnap.bank) $("entry-bank").value = bk || S.bank;
+  entrySnap = { mid: m.mid, account: acc, bank: bk };
 }
 function handleAccountChange() {
   const select = $("entry-account");
@@ -1316,6 +1330,7 @@ function updMember(mid, f, v) {
     if (clash) return toast(`Serial Number ${v} is already used by ${clash.name} (${clash.mid})`);
   }
   m[f] = v; saveMembers(); refreshAll();
+  if (["accountNo", "bank"].includes(f) && $("entry-member")) syncEntryMemberData();
 }
 function setAccessRole(mid, role) {
   if (!isAdmin() || !Object.hasOwn(ACCESS_ROLES, role)) return;
@@ -1444,6 +1459,7 @@ function remoteRefresh(what) {
     $("report-member-select").innerHTML = MEMBERS.map(m => `<option value="${m.mid}">${m.name} (${m.mid})</option>`).join("");
     if ([...$("report-member-select").options].some(o => o.value === keepR)) $("report-member-select").value = keepR;
     $("who").textContent = `${ACCESS_ROLES[currentRole()]} — ${me.name} (${session.mid})`;
+    syncEntryMemberData();
   }
   if (what === "settings") {
     applyAmounts();

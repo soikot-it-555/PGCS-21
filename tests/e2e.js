@@ -204,6 +204,7 @@ const ok = (name, cond, extra = "") => { results.push([cond ? "PASS" : "FAIL", n
     await PI.fill("#pi-sl", String(oldSl)); await PI.fill("#pi-mobile", "+8801712345678"); await PI.fill("#pi-nominee", 'Rahim "Jr"'); await PI.fill("#pi-present", "Dhaka"); await PI.fill("#pi-account", "MY-ACC-77"); await PI.fill("#pi-bank", "My Own Bank"); await PI.click(`${sec} button:has-text('Save')`); await PI.waitForTimeout(150);
     ok("Single Save stores Mobile (normalised) + Nominee + Address together", await pe("(()=>{const m=member('PGCS-2114');return m.mobile==='01712345678'&&m.nominee==='Rahim \"Jr\"'&&m.presentAddress==='Dhaka'})()"));
     ok("Member can change his own Account Number and Bank (system data)", await pe("(()=>{const m=member('PGCS-2114');return m.accountNo==='MY-ACC-77'&&m.bank==='My Own Bank'})()") && await PI.locator(sec).evaluate(e => e.textContent.includes("MY-ACC-77") && e.textContent.includes("My Own Bank")));
+    ok("Payment Entry form follows the saved Account No and Bank immediately", await pe("document.getElementById('entry-account').value==='MY-ACC-77'&&document.getElementById('entry-bank').value==='My Own Bank'"));
     ok("Name, MID and Role unchanged after Save", await pe("(()=>{const m=member('PGCS-2114');return m.mid==='PGCS-2114'&&!!m.name&&!!m.role})()") && await PI.locator("#pi-mobile").count() === 0);
     ok("A member cannot edit another member's data or his own Name / Role", await pe("(()=>{const o=member('PGCS-2105').mobile,n=member('PGCS-2114').name,r=member('PGCS-2114').role;updMember('PGCS-2105','mobile','01800000000');updMember('PGCS-2114','name','Hacker');updMember('PGCS-2114','role','Boss');return member('PGCS-2105').mobile===o&&member('PGCS-2114').name===n&&member('PGCS-2114').role===r})()"));
     ok("Member has no 'View / Edit' column in the directory", await PI.locator("#member-directory-container").evaluate(e => e.classList.contains("hidden")));
@@ -220,6 +221,11 @@ const ok = (name, cond, extra = "") => { results.push([cond ? "PASS" : "FAIL", n
     ok("Super Admin sees the selected member's own data + a banner", await A.locator("#member-detail-content").evaluate(e => e.textContent.includes("MY-ACC-77") && e.textContent.includes("Viewing / editing")));
     await A.click("#member-detail-content button:has-text('Edit')"); await A.fill("#pi-account", "ADMIN-SET-1"); await A.fill("#pi-mobile", "01311111111"); await A.fill("#pi-bank", "Bank By Admin"); await A.click("#member-detail-content button:has-text('Save')"); await A.waitForTimeout(150);
     ok("Super Admin edit is saved on that member (not on himself)", await ev("(()=>{const m=member('PGCS-2114'),me=member('PGCS-2105');return m.accountNo==='ADMIN-SET-1'&&m.mobile==='01311111111'&&m.bank==='Bank By Admin'&&me.accountNo!=='ADMIN-SET-1'})()"));
+    await A.click("#nav-entry"); await A.waitForTimeout(150);
+    await A.selectOption("#entry-member", "PGCS-2114");
+    ok("Super Admin's Payment Entry shows the selected member's Account No and Bank", await A.evaluate(() => document.getElementById("entry-account").value === "ADMIN-SET-1" && document.getElementById("entry-bank").value === "Bank By Admin"));
+    await PI.waitForFunction(() => document.getElementById("entry-account").value === "ADMIN-SET-1" && document.getElementById("entry-bank").value === "Bank By Admin", null, { timeout: 15000 });
+    ok("Member's open Payment Entry form updates by itself when Super Admin changes his data (other device)", true);
     ok("Super Admin still cannot edit Name / MID / Role in this form", await A.locator("#member-detail-content input").evaluateAll(a => a.every(i => !/name|mid|role/i.test(i.id))));
     await A.click("#nav-member-detail"); await A.waitForTimeout(150);
     ok("Sidebar 'Members' Detail' returns Super Admin to his own profile", await A.locator("#member-detail-content").evaluate(e => !e.textContent.includes("Viewing / editing")));
